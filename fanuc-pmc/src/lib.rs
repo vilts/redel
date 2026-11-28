@@ -1,3 +1,36 @@
 //! Container readers and decoders for FANUC PMC ladder ROM images.
 //!
 //! See `docs/rb2-rom-format.md` for the format notes this crate implements.
+//!
+//! ```ignore
+//! let image = fanuc_pmc::container::load(&bytes)?;
+//! let header = fanuc_pmc::header::Header::parse(&image.data)?;
+//! let symbols = fanuc_pmc::symbols::decode(&image.data, &header)?;
+//! ```
+
+pub mod address_map;
+pub mod container;
+pub mod header;
+pub mod le;
+pub mod symbols;
+
+/// Decoding errors, with readable messages for the viewer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("not a recognised PMC ROM file ({0})")]
+    UnknownContainer(String),
+    #[error("bad file: {0}")]
+    BadContainer(String),
+    #[error("truncated data: need {len} bytes at offset {offset:#06x}, image is {size:#06x} bytes")]
+    Truncated {
+        offset: usize,
+        len: usize,
+        size: usize,
+    },
+    #[error("unknown PMC type: magic word at 0x08 is {0:#06x}, expected 0xA55A")]
+    BadMagic(u16),
+    #[error("inconsistent header: {0}")]
+    BadHeader(String),
+    #[error("symbol table entry {index}: {message}")]
+    BadSymbol { index: usize, message: String },
+}

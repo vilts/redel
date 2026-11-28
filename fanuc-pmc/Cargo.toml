@@ -13,6 +13,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 test-support.workspace = true
+fanuc-printout.workspace = true
 
 [lints]
 workspace = true

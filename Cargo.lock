@@ -717,6 +717,7 @@ dependencies = [
 name = "fanuc-pmc"
 version = "0.1.0"
 dependencies = [
+ "fanuc-printout",
  "redel-core",
  "test-support",
  "thiserror 2.0.21",

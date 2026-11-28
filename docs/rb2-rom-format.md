@@ -22,11 +22,11 @@ STAR.ROM is a 128 KB PMC-RB2 EPROM image wrapped in 80-byte text-card records. E
 | Section map | Solved | High |
 | Title data | Solved, field offsets measured | High |
 | Alarm messages | Solved: index table plus reversed text block | High |
-| Symbol table | Entry layout solved; 1 166 bit + 2 byte symbols; one 2-byte field unknown | Medium–high |
-| Comment text | Located (reversed text block); link to symbols not yet proven | Medium |
+| Symbol table | Solved; all 1 168 entries decode to the printout's address, name and comment | High |
+| Comment text | Solved: reversed block, per-symbol start offsets | High |
 | Basic ladder instructions | Opcode and address format solved, verified on several nets | High |
 | Functional instructions (SUB) | Framing solved; parameter layouts confirmed for ADDB, TMRB, DISPB | Medium |
-| Address map | Solved for G, R, X, F, K, D; two encodings coexist | Medium–high |
+| Address map | Symbol-table bases solved for all areas used (G, F, Y, X, A, R, K, D); ladder bases for G, F, X, R, K, D; area sizes inferred | Medium–high |
 | Step numbering vs printout | Rule found, verified on nets 1–3 and 16–18 only | Medium |
 | Header block 0x0000–0x007F | Section pointer table found (0x18–0x58); magic word, software series | Medium–high |
 | Area 0x0080–0x04FF | Unknown | Low |
@@ -59,7 +59,7 @@ file_offset(image_offset) = (image_offset // 70 + 2) * 80 + 2 + image_offset % 7
 
 - One `S0` header record, 1 593 `S2` data records (24-bit address, 32 data bytes each), one `S9` end record.
 - Load address **0x280000** = image offset 0. Only the used part of the image is present; the erased `FF` tail is not.
-- `ParamLadder` is the raw punch file: the same records preceded by a `DC2` (0x12) and `H0:` lead-in, and without the final checksum of the last record. A reader should skip anything before the first `S` record.
+- `ParamLadder` is the raw punch file: the same records with an `H0:` + `DC2` (0x12) lead-in and a `DC4` (0x14) after the `S9` record. A reader skips anything before the first `S` record and stops at the end record (`S7`/`S8`/`S9`). All record checksums are valid.
 - Image offset = record address − 0x280000. Whether 0x280000 is fixed for RB2 or depends on the control is unknown.
 
 ## Section map
@@ -75,8 +75,9 @@ Only 0x0000–0xC70B holds data (about 50 KB); the rest is erased `FF`. Multi-by
 | 0x0600–0x078F | 400 B | Message index: 200 × u16 offsets into the message text |
 | 0x0790–0x0BBD | — | Empty (`FF`) |
 | 0x0BBE–0x0FFF | 1 090 B | Message text, stored byte-reversed |
-| 0x1000–0x3DA7 | 11 688 B | Symbol table, 10-byte entries (≈ 1 168) |
-| 0x3DA8–0x8A83 | — | Empty (`FF`) |
+| 0x1000–0x3D9F | 11 680 B | Symbol table, 1 168 × 10-byte entries |
+| 0x3DA0–0x3DA9 | 10 B | Symbol table sentinel (closing comment offset) |
+| 0x3DAA–0x8A83 | — | Empty (`FF`) |
 | 0x8A84–0x8FFF | ≈ 1.4 KB | Comment text, stored byte-reversed |
 | 0x9000–0xC70B | 14 092 B | Ladder program, ends with SUB2 (END2) at 0xC708 |
 | 0xC70C–0x1FFFF | — | Empty (`FF`) |
@@ -94,7 +95,7 @@ The header holds u32 little-endian section pointers. Every value agrees with the
 | 0x0030 | 0x1000 | Symbol table start |
 | 0x0034 | 1 166 | Number of bit-address symbols |
 | 0x0038 | 0x3D8C | End of bit symbols = 0x1000 + 1 166 × 10 |
-| 0x003C | 2 | Number of byte-address symbols following them (to 0x3DA8) |
+| 0x003C | 2 | Number of byte-address symbols following them (to 0x3DA0; sentinel after) |
 | 0x0040 | 0x8FFF | Comment text, last byte (grows downwards) |
 | 0x0044 | 1 404 (0x057C) | Comment text length; 0x8FFF − 1 404 + 1 = 0x8A84 |
 | 0x0050 | 14 092 | Ladder length in bytes |
@@ -136,27 +137,39 @@ The last two lengths are inferred; treat as provisional. The SYSTEM & PARAMETER 
 | --- | --- |
 | 0–1 | Bit address (u16); byte address for the trailing byte symbols |
 | 2–7 | Symbol name, 6 ASCII characters, space-padded |
-| 8–9 | u16 rising from 0x0000 to 0x057C; very likely a running offset into the comment text (that block is 0x057C bytes long) |
+| 8–9 | Start offset of this symbol's comment in the reversed comment block |
+
+**Comments (verified, all 99):** reverse the comment block (header 0x40/0x44, here 0x8A84–0x8FFF). Symbol *k*'s comment is the text from its offset to the next entry's offset; equal offsets mean no comment. Comments are not padded (lengths 4–34 seen).
+
+**Sentinel (verified):** a 10-byte entry follows the last symbol (here at 0x3DA0): `FF` × 8 in place of operand and name, then the comment block length (0x057C) as the closing offset. The table with sentinel spans 0x1000–0x3DA9.
+
+**Decoder check:** `fanuc-pmc` decodes all 1 168 entries, and every address, name and comment equals `PRTDAT.DMP` (private test `symbol_table_matches_printout`).
 
 Verified: ESPA = R0.0, \*SPMX = R0.1, TM14 = R6.5, \*ESPDI = X1008.4, ESP = G8.4, ESPS = G1008.4, RST = F1.1, ST.M = X60.6, H2STHD = R502.3, ALLZRN = R41.0, TMB1 = R515.0, JOG.P = K1.0, ZEROM = D1.1.
 
 ### Address encoding
 
-Every bit operand is one u16 **bit address = byte × 8 + bit** into one PMC memory map. X0 and F0 have **different bases in the symbol table and in the ladder code**; all other types match.
+Every bit operand is one u16 **bit address = byte × 8 + bit** into one PMC memory map; byte operands are the byte number. X0 and F0 have **different bases in the symbol table and in the ladder code**; the other areas checked so far match.
 
-| Address type | Base byte, symbol table | Base byte, ladder code | Evidence |
+Symbol-table bases are **verified for every area the symbol table uses**: all 1 168 entries were paired with the printout by name, and each area gave one constant base. Ladder-code bases are verified only where listed with evidence.
+
+| Address type | Base byte, symbol table | Base byte, ladder code | Symbols checked / ladder evidence |
 | --- | --- | --- | --- |
-| G0– | 0x0000 | 0x0000 | G8.4 = 0x0044 |
-| G1000– | 0x0100 | 0x0100 | G1008.4 = 0x0844 |
-| F0– | 0x0200 | 0x1D40 | F1.1 = 0x1009 (symbol); F1.7 = 0xEA0F, F70.4 = 0xEC34 (ladder) |
-| X0– | 0x0480 | 0x1F40 | X60.6 = 0x25E6 (symbol), 0xFBE6 (ladder) |
-| X1000– | 0x0640 | 0x0640 | X1008.4 = 0x3244 |
-| R0– | 0x069A | 0x069A | R0.0 = 0x34D0 |
-| R9000– | 0x1C5C | 0x1C5C | R9000.0 = 0xE2E0 (ZERO), R9000.1 = 0xE2E1 (MINUS) |
-| K0– | 0x0D50 | 0x0D50 | K1.0 = 0x6A88 |
-| D0– | 0x0DB4 | 0x0DB4 | D1.1 = 0x6DA9 |
+| G0– | 0x0000 | 0x0000 | 79 / G8.4 = 0x0044 |
+| G1000– | 0x0100 | 0x0100 | 69 / G1008.4 = 0x0844 |
+| F0– | 0x0200 | 0x1D40 | 27 / F1.7 = 0xEA0F, F70.4 = 0xEC34 |
+| F1000– | 0x0300 | ? | 26 |
+| Y0– | 0x0400 | ? | 45 |
+| X0– | 0x0480 | 0x1F40 | 52 / X60.6 = 0xFBE6 |
+| Y1000– | 0x0600 | ? | 35 |
+| X1000– | 0x0640 | 0x0640 | 34 / X1008.4 = 0x3244 |
+| A0– | 0x0680 | ? | 65 |
+| R0– | 0x069A | 0x069A | 660 / R0.0 = 0x34D0 |
+| K0– | 0x0D50 | 0x0D50 | 31 / K1.0 = 0x6A88 |
+| D0– | 0x0DB4 | 0x0DB4 | 43 / D1.1 = 0x6DA9 |
+| R9000– | 0x1C5C | 0x1C5C | 2 / R9000.0 = 0xE2E0 |
 
-Not yet pinned down: Y, A, T, C, E and range limits. Build the full table automatically by pairing every printout symbol with its ROM entry.
+Area **sizes are inferred**: `fanuc-pmc` takes each area to run up to the next base. That is likely wrong in places. A spans 0x680–0x699 (26 bytes; 200 message bits need 25). Between R0 and K0 there are 1 718 bytes, where T (timers) and C (counters) probably sit. 0x0500–0x05FF lies between X0 and Y1000. The ladder decoder will show where T, C and E live.
 
 ## Alarm messages
 
