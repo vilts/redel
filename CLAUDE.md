@@ -20,7 +20,7 @@ Cargo workspace:
 - `core`: program model, address types, shared traits. No I/O, no platform calls (must compile to wasm32).
 - `fanuc-pmc`: container reader + PMC-RB2 decoder (opcode table, SUB parameter tables, address map). Later: RB3/RB4/RC, 0i, 30i.
 - `fanuc-printout`: parser for FAPT LADDER-style text printouts. Used as the test oracle and as an import format.
-- `viewer`: eframe/egui UI, built for web with Trunk (`trunk serve viewer/index.html`).
+- `viewer`: eframe/egui UI. Web: `cd viewer && trunk serve` (or `trunk build --release` into `viewer/dist/`). Native: `cargo run -p redel-viewer -- <rom> [--net N]`.
 - `test-support`: dev-only helpers to locate private test files and skip when they are absent (`require_private!`).
 
 Crate package names: `redel-core` (directory `core`; the name `core` clashes with Rust's built-in crate), `fanuc-pmc`, `fanuc-printout`, `redel-viewer` (binary `redel`).

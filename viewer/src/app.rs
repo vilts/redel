@@ -5,6 +5,7 @@ use egui_extras::{Column, TableBuilder};
 use fanuc_pmc::container::ContainerKind;
 
 use crate::document::{Document, ListingRow};
+use crate::ladder_view::{self, LadderLayout, LadderState};
 
 /// A file picked or dropped, waiting to be decoded on the UI thread.
 type Pending = Arc<Mutex<Option<(String, Vec<u8>)>>>;
@@ -12,6 +13,7 @@ type Pending = Arc<Mutex<Option<(String, Vec<u8>)>>>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Info,
+    Ladder,
     Listing,
     Symbols,
 }
@@ -19,6 +21,8 @@ enum Tab {
 /// Top-level viewer state.
 pub struct ViewerApp {
     document: Option<Document>,
+    ladder: Option<LadderLayout>,
+    ladder_state: LadderState,
     error: Option<String>,
     tab: Tab,
     symbol_filter: String,
@@ -29,8 +33,10 @@ impl ViewerApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         Self {
             document: None,
+            ladder: None,
+            ladder_state: LadderState::default(),
             error: None,
-            tab: Tab::Listing,
+            tab: Tab::Ladder,
             symbol_filter: String::new(),
             pending: Arc::default(),
         }
@@ -38,16 +44,22 @@ impl ViewerApp {
 
     /// Open a file given at start (native command line).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_initial(&mut self, name: String, bytes: Result<Vec<u8>, String>) {
+    pub fn open_initial(&mut self, name: String, bytes: Result<Vec<u8>, String>, net: Option<u32>) {
         match bytes {
             Ok(bytes) => self.open(name, &bytes),
             Err(e) => self.error = Some(format!("Cannot read {name}: {e}")),
+        }
+        if let (Some(n), Some(layout)) = (net, &self.ladder) {
+            self.ladder_state.goto = n;
+            self.ladder_state.scroll_to = layout.top_of(n);
         }
     }
 
     fn open(&mut self, name: String, bytes: &[u8]) {
         match Document::load(name, bytes) {
             Ok(doc) => {
+                self.ladder = Some(LadderLayout::new(&doc));
+                self.ladder_state = LadderState::default();
                 self.document = Some(doc);
                 self.error = None;
             }
@@ -123,6 +135,7 @@ impl ViewerApp {
             ui.separator();
             if let Some(doc) = &self.document {
                 ui.selectable_value(&mut self.tab, Tab::Info, "Info");
+                ui.selectable_value(&mut self.tab, Tab::Ladder, "Ladder");
                 ui.selectable_value(&mut self.tab, Tab::Listing, "Listing");
                 ui.selectable_value(&mut self.tab, Tab::Symbols, "Symbols");
                 ui.separator();
@@ -160,6 +173,11 @@ impl eframe::App for ViewerApp {
             None => welcome(ui),
             Some(doc) => match self.tab {
                 Tab::Info => info_view(ui, doc),
+                Tab::Ladder => {
+                    if let Some(layout) = &self.ladder {
+                        ladder_view::show(ui, doc, layout, &mut self.ladder_state);
+                    }
+                }
                 Tab::Listing => listing_view(ui, doc),
                 Tab::Symbols => symbols_view(ui, doc, &mut self.symbol_filter),
             },

@@ -164,3 +164,63 @@ fn decoder_consumes_the_whole_ladder() {
     let last = program.nets.last().unwrap().instructions.last().unwrap();
     assert_eq!(last.offset, 0xC708, "END2 is the last instruction");
 }
+
+#[test]
+fn every_net_lays_out_as_a_diagram() {
+    use redel_core::layout::CellKind as Grid;
+    use redel_core::{Diagram, Rung};
+
+    let Some((program, printed)) = load() else {
+        eprintln!("skipped: private test files not present");
+        return;
+    };
+    let mut same_height = 0;
+    let mut taller = Vec::new();
+    for (net, prt) in program.nets.iter().zip(&printed) {
+        let rung = Rung::from_net(net).unwrap_or_else(|e| panic!("net {}: {e}", net.number));
+        let d = Diagram::new(&rung);
+
+        // The diagram holds exactly the net's contacts and coils.
+        let mut drawn: Vec<String> = d
+            .cells
+            .iter()
+            .filter_map(|c| match c.kind {
+                Grid::Contact(b) => {
+                    let kind = if b.negated {
+                        CellKind::NegatedContact
+                    } else {
+                        CellKind::Contact
+                    };
+                    Some(format!("{kind:?} {}", b.address))
+                }
+                Grid::Coil(b) => Some(format!("{:?} {}", CellKind::Coil, b.address)),
+                Grid::Wire => None,
+            })
+            .collect();
+        drawn.sort();
+        assert_eq!(drawn, rom_cells(net), "net {}", net.number);
+        assert_eq!(
+            d.function.is_some(),
+            rung.function.is_some(),
+            "net {}",
+            net.number
+        );
+
+        // Height compared with the printout (information only: the printout
+        // gives function boxes one row per parameter).
+        if u32::from(d.rows) == prt.rows {
+            same_height += 1;
+        } else if u32::from(d.rows) > prt.rows {
+            taller.push(net.number);
+        }
+    }
+    eprintln!(
+        "diagram height equals printout rows in {same_height} of {} nets; taller in {:?}",
+        program.nets.len(),
+        taller
+    );
+    assert!(
+        taller.is_empty(),
+        "diagrams taller than the printout: {taller:?}"
+    );
+}

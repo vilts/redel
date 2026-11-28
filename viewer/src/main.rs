@@ -2,13 +2,24 @@
 
 mod app;
 mod document;
+mod ladder_view;
 
-/// Native: `redel [file]` opens the file at start.
+/// Native: `redel [file] [--net N]` opens the file at start, optionally
+/// at net N of the ladder.
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     env_logger::init();
-    let initial = std::env::args_os().nth(1).map(|path| {
-        let path = std::path::PathBuf::from(path);
+    let mut path = None;
+    let mut net = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--net" {
+            net = args.next().and_then(|n| n.to_str()?.parse::<u32>().ok());
+        } else {
+            path = Some(std::path::PathBuf::from(arg));
+        }
+    }
+    let initial = path.map(|path| {
         let name = path.file_name().map_or_else(
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
@@ -28,7 +39,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             let mut app = app::ViewerApp::new(cc);
             if let Some((name, bytes)) = initial {
-                app.open_initial(name, bytes);
+                app.open_initial(name, bytes, net);
             }
             Ok(Box::new(app))
         }),

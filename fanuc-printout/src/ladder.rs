@@ -68,6 +68,8 @@ pub struct LadderNet {
     pub first_step: u32,
     /// 1-based line number of the `Nnnnnn|` line.
     pub line: usize,
+    /// Number of drawn rows (row-letter lines).
+    pub rows: u32,
     pub cells: Vec<Cell>,
     pub functions: Vec<FunctionBox>,
 }
@@ -144,6 +146,7 @@ fn row_line(line: &str) -> Option<Option<u32>> {
 
 fn parse_net(number: u32, line: usize, lines: &[(usize, &str)]) -> Result<LadderNet, Error> {
     let mut first_step = None;
+    let mut rows = 0;
     let mut cells = Vec::new();
     let mut functions = Vec::new();
 
@@ -151,6 +154,7 @@ fn parse_net(number: u32, line: usize, lines: &[(usize, &str)]) -> Result<Ladder
         let Some(step) = row_line(text) else {
             continue;
         };
+        rows += 1;
         if first_step.is_none() {
             first_step = step;
         }
@@ -192,6 +196,7 @@ fn parse_net(number: u32, line: usize, lines: &[(usize, &str)]) -> Result<Ladder
         number,
         first_step,
         line,
+        rows,
         cells,
         functions,
     })
@@ -353,8 +358,11 @@ mod tests {
     #[test]
     fn nets_and_first_steps() {
         let nets = sample();
-        let shape: Vec<(u32, u32)> = nets.iter().map(|n| (n.number, n.first_step)).collect();
-        assert_eq!(shape, [(1, 1), (2, 5), (3, 13)]);
+        let shape: Vec<(u32, u32, u32)> = nets
+            .iter()
+            .map(|n| (n.number, n.first_step, n.rows))
+            .collect();
+        assert_eq!(shape, [(1, 1, 2), (2, 5, 4), (3, 13, 1)]);
     }
 
     #[test]
