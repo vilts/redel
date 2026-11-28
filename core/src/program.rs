@@ -4,12 +4,40 @@
 //! the drawing: a net is a sequence of loads, series/parallel combinations
 //! and outputs. Mnemonics are left to the format crates.
 
-use crate::Address;
+use std::collections::HashMap;
 
-/// A program: nets in execution order.
+use crate::{Address, Symbol};
+
+/// A program: descriptive fields, symbols and nets in execution order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Program {
+    /// Title data and similar labelled fields, in display order.
+    pub info: Vec<InfoField>,
+    pub symbols: Vec<Symbol>,
     pub nets: Vec<Net>,
+}
+
+impl Program {
+    /// Index from address to its entry in [`Program::symbols`].
+    pub fn symbol_index(&self) -> HashMap<Address, usize> {
+        self.symbols
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.address, i))
+            .collect()
+    }
+
+    /// Total number of steps.
+    pub fn steps(&self) -> u32 {
+        self.nets.iter().map(Net::steps).sum()
+    }
+}
+
+/// A labelled descriptive field, e.g. "Machine tool builder".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InfoField {
+    pub label: String,
+    pub value: String,
 }
 
 /// One net (rung).

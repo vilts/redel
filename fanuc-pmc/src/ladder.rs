@@ -166,11 +166,13 @@ impl Tables {
     }
 }
 
-/// Decode the ladder section of an RB2 image into nets.
+/// Decode the ladder section of an RB2 image into nets. Only
+/// [`Program::nets`] is filled; see [`crate::rom::load`] for the rest.
 pub fn decode(image: &[u8], header: &Header) -> Result<Program, Error> {
     let instructions = decode_instructions(image, header.ladder.clone(), &RB2_TABLES)?;
     Ok(Program {
         nets: split_nets(instructions),
+        ..Program::default()
     })
 }
 

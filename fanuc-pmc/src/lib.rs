@@ -3,18 +3,22 @@
 //! See `docs/rb2-rom-format.md` for the format notes this crate implements.
 //!
 //! ```ignore
-//! let image = fanuc_pmc::container::load(&bytes)?;
-//! let header = fanuc_pmc::header::Header::parse(&image.data)?;
-//! let symbols = fanuc_pmc::symbols::decode(&image.data, &header)?;
-//! let program = fanuc_pmc::ladder::decode(&image.data, &header)?;
+//! let rom = fanuc_pmc::rom::load(&bytes)?;   // everything at once
+//! for net in &rom.program.nets { /* … */ }
 //! ```
+//!
+//! The parts can also be used one by one: [`container::load`],
+//! [`header::Header::parse`], [`title::decode`], [`symbols::decode`],
+//! [`ladder::decode`].
 
 pub mod address_map;
 pub mod container;
 pub mod header;
 pub mod ladder;
 pub mod le;
+pub mod rom;
 pub mod symbols;
+pub mod title;
 
 /// Decoding errors, with readable messages for the viewer.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

@@ -7,5 +7,5 @@ pub mod program;
 pub mod symbol;
 
 pub use address::{Address, AddressError, Area};
-pub use program::{BitOperand, FunctionCall, Instruction, Net, Op, Param, Program};
+pub use program::{BitOperand, FunctionCall, InfoField, Instruction, Net, Op, Param, Program};
 pub use symbol::Symbol;

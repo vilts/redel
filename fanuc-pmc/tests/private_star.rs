@@ -87,3 +87,34 @@ fn symbol_table_matches_printout() {
             .all(|s| s.address.bit.is_none())
     );
 }
+
+#[test]
+fn title_matches_printout_title_page() {
+    let rom = fanuc_pmc::rom::load(&require_private!("STAR.ROM")).unwrap();
+    let printout = Printout::from_bytes(&require_private!("PRTDAT.DMP"));
+    let page = printout.section("TITLE DATA").next().unwrap();
+
+    // Printout lines " 1) MACHINE TOOL BUILDER NAME      <value>": value at column 36.
+    let printed: Vec<String> = page
+        .lines
+        .iter()
+        .filter(|(_, l)| {
+            l.trim_start()
+                .split(')')
+                .next()
+                .is_some_and(|n| n.trim().parse::<u32>().is_ok())
+        })
+        .map(|(_, l)| l.get(35..).unwrap_or("").trim().to_string())
+        .collect();
+    assert_eq!(printed.len(), 10);
+    let decoded: Vec<&str> = rom.program.info[..10]
+        .iter()
+        .map(|f| f.value.as_str())
+        .collect();
+    assert_eq!(decoded, printed);
+
+    assert_eq!(rom.program.info[10].value, "series 4070, edition 01");
+    assert_eq!(rom.program.symbols.len(), 1168);
+    assert_eq!(rom.program.nets.len(), 564);
+    assert_eq!(rom.program.steps(), 3654);
+}
