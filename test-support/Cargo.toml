@@ -1,0 +1,11 @@
+[package]
+name = "test-support"
+description = "Helpers for tests that use private reference files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true

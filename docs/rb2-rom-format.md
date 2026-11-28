@@ -1,6 +1,16 @@
 # FANUC PMC-RB2 ROM format — findings from STAR.ROM (Star RNC-16B)
 
-Reverse-engineering notes from the first ROM analysed (28 Nov 2026). Source files: `STAR.ROM` (ROM image) and `STAR_LADDER.TXT` (FAPT-style printout of the same program). Both are private and must not be committed.
+Reverse-engineering notes from the first ROM analysed (28 Nov 2026). Source files, all private (never commit them):
+
+| File | Content |
+| --- | --- |
+| `STAR.ROM` | ROM image in 80-byte card records |
+| `ParamLadder.bin` | The same program punched out from the CNC as Motorola S-records; data identical to `STAR.ROM` |
+| `PRTDAT.DMP` | Full FAPT-style printout: title, parameters, symbol & comment table, ladder, cross reference, bit address map. **Main test oracle.** |
+| `STAR_LADDER.TXT` | Subset of `PRTDAT.DMP` (title, parameters, ladder only); ladder pages identical apart from whitespace |
+| `ParamPMC` | PMC parameters (timers, counters, keep relays, data table) as an NC tape file |
+
+`ParamMain`, `ParamSub`, `ProgramMain`, `ProgramSUB` and `OffsetSUB` from the same machine are CNC parameters, part programs and tool offsets; they are not needed by the decoder.
 
 ## Summary
 
@@ -12,13 +22,15 @@ STAR.ROM is a 128 KB PMC-RB2 EPROM image wrapped in 80-byte text-card records. E
 | Section map | Solved | High |
 | Title data | Solved, field offsets measured | High |
 | Alarm messages | Solved: index table plus reversed text block | High |
-| Symbol table | Entry layout solved; one 2-byte field unknown | Medium–high |
+| Symbol table | Entry layout solved; 1 166 bit + 2 byte symbols; one 2-byte field unknown | Medium–high |
 | Comment text | Located (reversed text block); link to symbols not yet proven | Medium |
 | Basic ladder instructions | Opcode and address format solved, verified on several nets | High |
 | Functional instructions (SUB) | Framing solved; parameter layouts confirmed for ADDB, TMRB, DISPB | Medium |
 | Address map | Solved for G, R, X, F, K, D; two encodings coexist | Medium–high |
 | Step numbering vs printout | Rule found, verified on nets 1–3 and 16–18 only | Medium |
-| Header block 0x0000–0x04FF | Partly: magic word, software series; rest unknown | Low |
+| Header block 0x0000–0x007F | Section pointer table found (0x18–0x58); magic word, software series | Medium–high |
+| Area 0x0080–0x04FF | Unknown | Low |
+| S-record container | Solved | High |
 
 All offsets below are **image offsets** (after unwrapping) unless marked as file offsets.
 
@@ -41,13 +53,22 @@ image = concat(record[2:72] for record in records[2:-1])[:0x20000]
 file_offset(image_offset) = (image_offset // 70 + 2) * 80 + 2 + image_offset % 70
 ```
 
+### Motorola S-record (punched out from the CNC)
+
+`ParamLadder.bin` holds the same program as ASCII S-records. **Verified:** its data is byte-identical to `STAR.ROM` image 0x0000–0xC70B.
+
+- One `S0` header record, 1 593 `S2` data records (24-bit address, 32 data bytes each), one `S9` end record.
+- Load address **0x280000** = image offset 0. Only the used part of the image is present; the erased `FF` tail is not.
+- `ParamLadder` is the raw punch file: the same records preceded by a `DC2` (0x12) and `H0:` lead-in, and without the final checksum of the last record. A reader should skip anything before the first `S` record.
+- Image offset = record address − 0x280000. Whether 0x280000 is fixed for RB2 or depends on the control is unknown.
+
 ## Section map
 
 Only 0x0000–0xC70B holds data (about 50 KB); the rest is erased `FF`. Multi-byte values are **little-endian** throughout (e.g. `E8 03` = 1000).
 
 | Image offset | Size | Content |
 | --- | --- | --- |
-| 0x0000–0x007F | 128 B | Header: word 0x0002 at 0x00, magic `5A A5` at 0x08, ASCII `407001` (PMC software series 4070 ed. 01) at 0x78 |
+| 0x0000–0x007F | 128 B | Header: bytes `00 02` (u16 0x0200) at 0x00, magic `5A A5` at 0x08, section pointer table 0x18–0x5B (see below), ASCII `407001` (PMC software series 4070 ed. 01) at 0x78 |
 | 0x0080–0x0127 | 168 B | Table of 8-byte entries, unknown purpose (values like 1000 and 0x4700) |
 | 0x0128–0x04FF | 984 B | Mostly zero; 195 non-zero bytes between 0x0178 and 0x0475, unknown |
 | 0x0500–0x05FF | 256 B | Title data, fixed-width ASCII |
@@ -60,7 +81,29 @@ Only 0x0000–0xC70B holds data (about 50 KB); the rest is erased `FF`. Multi-by
 | 0x9000–0xC70B | 14 092 B | Ladder program, ends with SUB2 (END2) at 0xC708 |
 | 0xC70C–0x1FFFF | — | Empty (`FF`) |
 
-The gaps suggest fixed section start addresses (0x0500, 0x0600, 0x1000, 0x9000). Check against a second ROM before hard-coding; the table at 0x0080 is the most likely place for section pointers.
+### Section pointer table (header 0x0018–0x005B)
+
+The header holds u32 little-endian section pointers. Every value agrees with the section map above, so the **values are verified on this ROM; the field meanings are inferred** and a decoder should cross-check them against the data. Reversed text blocks are given by their last byte and a length.
+
+| Header offset | Value | Meaning (inferred) |
+| --- | --- | --- |
+| 0x0018 | 0x0500 | Title data start |
+| 0x0020 | 0x0600 | Message index start |
+| 0x0024 | 0x0FFF | Message text, last byte (text grows downwards) |
+| 0x0028 | −1 090 (`BE FB FF FF`) | Message text length, negative = stored reversed; 0x0FFF − 1 090 + 1 = 0x0BBE |
+| 0x0030 | 0x1000 | Symbol table start |
+| 0x0034 | 1 166 | Number of bit-address symbols |
+| 0x0038 | 0x3D8C | End of bit symbols = 0x1000 + 1 166 × 10 |
+| 0x003C | 2 | Number of byte-address symbols following them (to 0x3DA8) |
+| 0x0040 | 0x8FFF | Comment text, last byte (grows downwards) |
+| 0x0044 | 1 404 (0x057C) | Comment text length; 0x8FFF − 1 404 + 1 = 0x8A84 |
+| 0x0050 | 14 092 | Ladder length in bytes |
+| 0x0054 | 0x9000 | Ladder start |
+| 0x0058 | 266 | Unknown |
+| 0x0070 | 1 936 | Unknown |
+| 0x0074 | 0x044FFF | Unknown |
+
+Other non-zero words: 0x00 = 0x0200, 0x08 = `5A A5` (magic), 0x60 = 1, 0x64 = 0x030000, 0x78 = ASCII `407001`. Use the pointers instead of fixed addresses; a second ROM will show whether the layout itself moves.
 
 ## Title data
 
@@ -83,11 +126,15 @@ The last two lengths are inferred; treat as provisional. The SYSTEM & PARAMETER 
 
 ## Symbol table and address map
 
-10-byte entries from 0x1000, sorted by address. First entry: MFIN = G5.0.
+10-byte entries from 0x1000, sorted by address. First entry: MFIN = G5.0. **Verified:** 1 168 entries in total, the same count as the SYMBOL & COMMENT pages of `PRTDAT.DMP` (662 R, 148 G, 86 X, 80 Y, 65 A, 53 F, 43 D, 31 K; 98 with a comment).
+
+- Entries 1–1 166 have **bit addresses**, sorted (the last is MINUS = R9000.1).
+- Entries 1 167–1 168 have **byte addresses**: `9A 06` "9.5" = R0 (0x069A = R base) and `58 07` DATA0 = R190 (0x069A + 190). The printout lists them as `R0000` and `R0190`, with no bit number. Verified by agreement with the printout; that byte symbols always follow bit symbols is inferred from the header counts.
+- The printout numbers symbols in its own order (X first), not ROM order.
 
 | Entry bytes | Content |
 | --- | --- |
-| 0–1 | Bit address (u16) |
+| 0–1 | Bit address (u16); byte address for the trailing byte symbols |
 | 2–7 | Symbol name, 6 ASCII characters, space-padded |
 | 8–9 | u16 rising from 0x0000 to 0x057C; very likely a running offset into the comment text (that block is 0x057C bytes long) |
 
@@ -173,9 +220,13 @@ Rules found so far:
 
 ## Printout format (test oracle)
 
-`STAR_LADDER.TXT`: 7 481 lines, 98 ladder pages, 564 nets.
+`PRTDAT.DMP`: 1.7 MB, about 27 900 lines with CRLF endings. Sections in order, with page counts: TITLE DATA (1), SYSTEM & PARAMATER (1, sic), SYMBOL & COMMENT (24), LADDER DIAGRAM (98, 564 nets), CROSS REFERENCE (80), BIT ADDRESS MAP (213). There is **no alarm-message section**, so message decoding has no oracle. `STAR_LADDER.TXT` (7 481 lines) is the title, parameter and ladder part only.
 
-- Page header `[STAR]` then section title: TITLE DATA, SYSTEM & PARAMATER (sic), LADDER DIAGRAM.
+- Printer control codes: `ESC 2 ESC l 0x01` appears before page headers in a few places (3×); strip `ESC` sequences before parsing.
+- Page header `[STAR]` then section title in `***` markers (SYMBOL & COMMENT ends with `****`).
+- SYMBOL & COMMENT: columns `NO.`, `ADDRESS` (`X0051.0`, zero-padded to 4 digits, or `R0190` for byte symbols), `SYMBOL`, `COMMENT` starting at column 41.
+- CROSS REFERENCE: per address, a line `ADDRESS SYMBOL COMMENT`, then lines per use kind (`-||- -|/|- :` for contacts, others for coils) listing `N.nnnnn` net numbers, wrapped with an indented continuation line.
+- BIT ADDRESS MAP: one 8-bit grid row per byte address, `1` marking used bits.
 - Net header `N00001|` in the left margin; next line has row letter and step number (`A    1*`, `A 1056*`).
 - Each contact/coil spans three lines: symbol, graphic (`||`, `|/|`, `()`), address; a fourth line gives cross-reference net numbers.
 - Coils carry cross-reference lists on the right and sometimes a comment.
@@ -184,7 +235,9 @@ Rules found so far:
 
 ## Open questions
 
-- 0x0080–0x0127: section pointers, system parameters, or both?
+- 0x0080–0x0127: system parameters? (The section pointers turned out to be in the header at 0x18–0x58.)
 - Content of 0x0178–0x0475?
+- Header words 0x58 (266), 0x70 (1 936) and 0x74 (0x044FFF).
+- Is the S-record load address 0x280000 fixed?
 - Is the X0/F0 base split an RB2 rule or this machine's I/O configuration?
 - Are section offsets fixed for all RB2 ROMs? A second RB2 ROM would answer this.

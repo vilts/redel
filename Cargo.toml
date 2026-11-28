@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["core", "fanuc-pmc", "fanuc-printout", "viewer", "test-support"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/vilts/redel"
+rust-version = "1.85"
+
+[workspace.dependencies]
+redel-core = { path = "core" }
+fanuc-pmc = { path = "fanuc-pmc" }
+fanuc-printout = { path = "fanuc-printout" }
+test-support = { path = "test-support" }
+thiserror = "2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 2
+lto = true

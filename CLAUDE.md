@@ -20,7 +20,10 @@ Cargo workspace:
 - `core`: program model, address types, shared traits. No I/O, no platform calls (must compile to wasm32).
 - `fanuc-pmc`: container reader + PMC-RB2 decoder (opcode table, SUB parameter tables, address map). Later: RB3/RB4/RC, 0i, 30i.
 - `fanuc-printout`: parser for FAPT LADDER-style text printouts. Used as the test oracle and as an import format.
-- `viewer`: eframe/egui UI, built for web with Trunk.
+- `viewer`: eframe/egui UI, built for web with Trunk (`trunk serve viewer/index.html`).
+- `test-support`: dev-only helpers to locate private test files and skip when they are absent (`require_private!`).
+
+Crate package names: `redel-core` (directory `core`; the name `core` clashes with Rust's built-in crate), `fanuc-pmc`, `fanuc-printout`, `redel-viewer` (binary `redel`).
 
 ## Format knowledge
 
@@ -28,7 +31,7 @@ Cargo workspace:
 
 ## Test data
 
-- Private reference files go in `testdata/private/` (git-ignored): `STAR.ROM` and `STAR_LADDER.TXT`, the same program as ROM and as printout.
+- Private reference files go in `testdata/private/` (git-ignored). Main ones: `STAR.ROM` (card-record ROM image), `ParamLadder.bin` (same program as S-records) and `PRTDAT.DMP` (full printout including symbol table and cross reference, the main oracle). `docs/rb2-rom-format.md` lists them all.
 - **Never commit them**, or any other real machine ROM or printout. They are the machine builder's work.
 - Tests using private data must skip cleanly when the files are absent, so public CI passes.
 - Public tests use small synthetic ROM images built from the documented format.
