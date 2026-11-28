@@ -76,3 +76,36 @@ fn prtdat_symbol_table() {
     addrs.dedup();
     assert_eq!(addrs.len(), 1168);
 }
+
+#[test]
+fn prtdat_cross_reference() {
+    use fanuc_printout::xref::{self, XrefKey};
+
+    let raw = require_private!("PRTDAT.DMP");
+    let entries = xref::parse(&Printout::from_bytes(&raw)).unwrap();
+
+    let bits = entries
+        .iter()
+        .filter(|e| matches!(&e.key, XrefKey::Address(a) if a.bit.is_some()))
+        .count();
+    let bytes = entries
+        .iter()
+        .filter(|e| matches!(&e.key, XrefKey::Address(a) if a.bit.is_none()))
+        .count();
+    let functions = entries
+        .iter()
+        .filter(|e| matches!(e.key, XrefKey::Function { .. }))
+        .count();
+    assert_eq!((bits, bytes, functions), (899, 79, 29));
+
+    // Every entry lists at least one net, and nets are within the program.
+    for e in &entries {
+        let nets = e.contacts.iter().chain(&e.coils).chain(&e.nets);
+        assert!(nets.clone().count() > 0, "line {}", e.line);
+        assert!(
+            nets.into_iter().all(|&n| (1..=564).contains(&n)),
+            "line {}",
+            e.line
+        );
+    }
+}

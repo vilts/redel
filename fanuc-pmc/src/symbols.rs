@@ -11,7 +11,7 @@
 use redel_core::Symbol;
 
 use crate::Error;
-use crate::address_map::{AddressMap, RB2_SYMBOL_TABLE};
+use crate::address_map::{AddressMap, RB2};
 use crate::header::{Header, SYMBOL_ENTRY_LEN};
 use crate::le::{bytes, u16_at};
 
@@ -20,7 +20,7 @@ const NAME_LEN: usize = 6;
 
 /// Decode the symbol table with the RB2 address encoding.
 pub fn decode(image: &[u8], header: &Header) -> Result<Vec<Symbol>, Error> {
-    decode_with(image, header, &RB2_SYMBOL_TABLE)
+    decode_with(image, header, &RB2)
 }
 
 /// Decode the symbol table with a given address encoding.

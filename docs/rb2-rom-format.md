@@ -26,7 +26,7 @@ STAR.ROM is a 128 KB PMC-RB2 EPROM image wrapped in 80-byte text-card records. E
 | Comment text | Solved: reversed block, per-symbol start offsets | High |
 | Basic ladder instructions | Opcode and address format solved, verified on several nets | High |
 | Functional instructions (SUB) | Framing solved; parameter layouts confirmed for ADDB, TMRB, DISPB | Medium |
-| Address map | Symbol-table bases solved for all areas used (G, F, Y, X, A, R, K, D); ladder bases for G, F, X, R, K, D; area sizes inferred | Medium–high |
+| Address map | One map for symbols and ladder; all bases verified; F/X live plus level-2 copy blocks; most sizes inferred; T, C, E not located | High |
 | Step numbering vs printout | Rule found, verified on nets 1–3 and 16–18 only | Medium |
 | Header block 0x0000–0x007F | Section pointer table found (0x18–0x58); magic word, software series | Medium–high |
 | Area 0x0080–0x04FF | Unknown | Low |
@@ -149,27 +149,41 @@ Verified: ESPA = R0.0, \*SPMX = R0.1, TM14 = R6.5, \*ESPDI = X1008.4, ESP = G8.4
 
 ### Address encoding
 
-Every bit operand is one u16 **bit address = byte × 8 + bit** into one PMC memory map; byte operands are the byte number. X0 and F0 have **different bases in the symbol table and in the ladder code**; the other areas checked so far match.
+Every bit operand is one u16 **bit address = byte × 8 + bit** into one PMC memory map of 0x2000 bytes; byte operands are the byte number. The symbol table and the ladder code share **one memory map** (`fanuc-pmc::address_map::RB2`).
 
-Symbol-table bases are **verified for every area the symbol table uses**: all 1 168 entries were paired with the printout by name, and each area gave one constant base. Ladder-code bases are verified only where listed with evidence.
+**F and X exist twice (verified).** The live signals sit at 0x0200–0x067F; a second copy of F0, F1000, X0 and X1000 sits at 0x1D40–0x1FFF. The symbol table and the first program level (before END1 at 0x9106) use the live block. The second level uses only the copy, which is most likely a snapshot taken when level 2 starts, so that its inputs stay consistent during one scan. Evidence from a scan of all contact/coil operands:
 
-| Address type | Base byte, symbol table | Base byte, ladder code | Symbols checked / ladder evidence |
-| --- | --- | --- | --- |
-| G0– | 0x0000 | 0x0000 | 79 / G8.4 = 0x0044 |
-| G1000– | 0x0100 | 0x0100 | 69 / G1008.4 = 0x0844 |
-| F0– | 0x0200 | 0x1D40 | 27 / F1.7 = 0xEA0F, F70.4 = 0xEC34 |
-| F1000– | 0x0300 | ? | 26 |
-| Y0– | 0x0400 | ? | 45 |
-| X0– | 0x0480 | 0x1F40 | 52 / X60.6 = 0xFBE6 |
-| Y1000– | 0x0600 | ? | 35 |
-| X1000– | 0x0640 | 0x0640 | 34 / X1008.4 = 0x3244 |
-| A0– | 0x0680 | ? | 65 |
-| R0– | 0x069A | 0x069A | 660 / R0.0 = 0x34D0 |
-| K0– | 0x0D50 | 0x0D50 | 31 / K1.0 = 0x6A88 |
-| D0– | 0x0DB4 | 0x0DB4 | 43 / D1.1 = 0x6DA9 |
-| R9000– | 0x1C5C | 0x1C5C | 2 / R9000.0 = 0xE2E0 |
+| Block | Uses in level 1 | Uses in level 2 |
+| --- | --- | --- |
+| F live (0x0200–0x03FF) | 3 | 0 |
+| X live (0x0480–0x04FF, 0x0640–0x067F) | 9 | 0 |
+| F copy (0x1D40–0x1F3F) | 0 | 184 |
+| X copy (0x1F40–0x1FFF) | 0 | 240 |
 
-Area **sizes are inferred**: `fanuc-pmc` takes each area to run up to the next base. That is likely wrong in places. A spans 0x680–0x699 (26 bytes; 200 message bits need 25). Between R0 and K0 there are 1 718 bytes, where T (timers) and C (counters) probably sit. 0x0500–0x05FF lies between X0 and Y1000. The ladder decoder will show where T, C and E live.
+G, Y, A, R, K and D have one block, used by both levels.
+
+| Area | Live base | Size | Level-2 copy base | Symbols checked |
+| --- | --- | --- | --- | --- |
+| G0– | 0x0000 | 0x100 (inferred) | — | 79 |
+| G1000– | 0x0100 | 0x100 (inferred) | — | 69 |
+| F0– | 0x0200 | 256 | 0x1D40 | 27 |
+| F1000– | 0x0300 | 256 | 0x1E40 | 26 |
+| Y0– | 0x0400 | 0x80 (inferred) | — | 45 |
+| X0– | 0x0480 | 128 | 0x1F40 | 52 |
+| *unknown* | 0x0500 | 0x100 | — | — |
+| Y1000– | 0x0600 | 0x40 (inferred) | — | 35 |
+| X1000– | 0x0640 | 64 | 0x1FC0 | 34 |
+| A0– | 0x0680 | 0x1A (inferred) | — | 65 |
+| R0– | 0x069A | 0x6B6 (inferred) | — | 660 |
+| K0– | 0x0D50 | 0x64 (inferred) | — | 31 |
+| D0– | 0x0DB4 | 0xEA8 (inferred) | — | 43 |
+| R9000– | 0x1C5C | 0xE4 (inferred) | — | 2 |
+
+- **Bases are verified** for every row: all 1 168 symbols decode to their printout addresses. All 3 000-odd contact/coil operands decode to addresses in the printout's cross reference, as contact or coil to match. All 899 bit addresses in the cross reference are used (private test `ladder_operands_match_cross_reference`).
+- **F and X sizes are verified**: the four copies (256 + 256 + 128 + 64 bytes) fill 0x1D40–0x1FFF exactly, so the live blocks have the same sizes. X0 therefore ends at 0x04FF, leaving 0x0500–0x05FF unexplained.
+- **Other sizes are inferred**: each block runs to the next one. A is 26 bytes, though 200 message bits need only 25. R0 to K0 spans 1 718 bytes, where T (timers) and C (counters) probably sit. The SUB parameters will show where T, C and E live.
+
+Seen on the way: TMR (SUB 3) has one parameter word, the timer number. `SUB 3, 0x0008` is followed by `WRT R5.7`, and R5.7's symbol is TM8.
 
 ## Alarm messages
 
@@ -238,7 +252,10 @@ Rules found so far:
 - Printer control codes: `ESC 2 ESC l 0x01` appears before page headers in a few places (3×); strip `ESC` sequences before parsing.
 - Page header `[STAR]` then section title in `***` markers (SYMBOL & COMMENT ends with `****`).
 - SYMBOL & COMMENT: columns `NO.`, `ADDRESS` (`X0051.0`, zero-padded to 4 digits, or `R0190` for byte symbols), `SYMBOL`, `COMMENT`. **Verified** on all 1 168 lines: address at column 8 and symbol at column 21 (1-based, under their header words), symbol at most 6 characters, comment at column 36, not under the `COMMENT` header word (column 46). Comments are up to 34 characters. Parsed by `fanuc-printout::symbols`.
-- CROSS REFERENCE: per address, a line `ADDRESS SYMBOL COMMENT`, then lines per use kind (`-||- -|/|- :` for contacts, others for coils) listing `N.nnnnn` net numbers, wrapped with an indented continuation line.
+- CROSS REFERENCE (parsed by `fanuc-printout::xref`): 1 007 entries. Each entry has a heading line with address, symbol (column 15) and comment (column 24, both under their header words), then net lists of `N.nnnnn` numbers, wrapped onto indented continuation lines.
+  - 899 bit addresses, with separate contact (`-||- -|/|- :`) and coil (`-()- -(/)- :`) lists.
+  - 79 byte addresses (SUB parameters, e.g. `R0970`), with a plain indented net list.
+  - 29 functions (`TMR   No.1`, `TMRB  No.4`), with a plain net list.
 - BIT ADDRESS MAP: one 8-bit grid row per byte address, `1` marking used bits.
 - Net header `N00001|` in the left margin; next line has row letter and step number (`A    1*`, `A 1056*`).
 - Each contact/coil spans three lines: symbol, graphic (`||`, `|/|`, `()`), address; a fourth line gives cross-reference net numbers.

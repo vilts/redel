@@ -9,6 +9,7 @@
 pub mod page;
 pub mod symbols;
 pub mod text;
+pub mod xref;
 
 pub use page::{Page, Printout};
 
