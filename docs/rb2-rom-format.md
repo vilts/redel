@@ -126,7 +126,7 @@ The last two lengths are inferred; treat as provisional. The SYSTEM & PARAMETER 
 
 ## Symbol table and address map
 
-10-byte entries from 0x1000, sorted by address. First entry: MFIN = G5.0. **Verified:** 1 168 entries in total, the same count as the SYMBOL & COMMENT pages of `PRTDAT.DMP` (662 R, 148 G, 86 X, 80 Y, 65 A, 53 F, 43 D, 31 K; 98 with a comment).
+10-byte entries from 0x1000, sorted by address. First entry: MFIN = G5.0. **Verified:** 1 168 entries in total, the same count as the SYMBOL & COMMENT pages of `PRTDAT.DMP` (662 R, 148 G, 86 X, 80 Y, 65 A, 53 F, 43 D, 31 K; 99 with a comment, including byte symbol "9.5" with comment TM38).
 
 - Entries 1–1 166 have **bit addresses**, sorted (the last is MINUS = R9000.1).
 - Entries 1 167–1 168 have **byte addresses**: `9A 06` "9.5" = R0 (0x069A = R base) and `58 07` DATA0 = R190 (0x069A + 190). The printout lists them as `R0000` and `R0190`, with no bit number. Verified by agreement with the printout; that byte symbols always follow bit symbols is inferred from the header counts.
@@ -224,7 +224,7 @@ Rules found so far:
 
 - Printer control codes: `ESC 2 ESC l 0x01` appears before page headers in a few places (3×); strip `ESC` sequences before parsing.
 - Page header `[STAR]` then section title in `***` markers (SYMBOL & COMMENT ends with `****`).
-- SYMBOL & COMMENT: columns `NO.`, `ADDRESS` (`X0051.0`, zero-padded to 4 digits, or `R0190` for byte symbols), `SYMBOL`, `COMMENT` starting at column 41.
+- SYMBOL & COMMENT: columns `NO.`, `ADDRESS` (`X0051.0`, zero-padded to 4 digits, or `R0190` for byte symbols), `SYMBOL`, `COMMENT`. **Verified** on all 1 168 lines: address at column 8 and symbol at column 21 (1-based, under their header words), symbol at most 6 characters, comment at column 36, not under the `COMMENT` header word (column 46). Comments are up to 34 characters. Parsed by `fanuc-printout::symbols`.
 - CROSS REFERENCE: per address, a line `ADDRESS SYMBOL COMMENT`, then lines per use kind (`-||- -|/|- :` for contacts, others for coils) listing `N.nnnnn` net numbers, wrapped with an indented continuation line.
 - BIT ADDRESS MAP: one 8-bit grid row per byte address, `1` marking used bits.
 - Net header `N00001|` in the left margin; next line has row letter and step number (`A    1*`, `A 1056*`).

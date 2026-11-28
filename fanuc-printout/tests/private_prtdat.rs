@@ -1,0 +1,78 @@
+//! Checks against the private reference printout `PRTDAT.DMP`.
+//! Skipped when the file is absent (public CI).
+
+use std::collections::BTreeMap;
+
+use fanuc_printout::{Printout, symbols};
+use test_support::require_private;
+
+#[test]
+fn prtdat_sections() {
+    let raw = require_private!("PRTDAT.DMP");
+    let p = Printout::from_bytes(&raw);
+    assert_eq!(
+        p.section_titles(),
+        [
+            "TITLE DATA",
+            "SYSTEM & PARAMATER",
+            "SYMBOL & COMMENT",
+            "LADDER DIAGRAM",
+            "CROSS REFERENCE",
+            "BIT ADDRESS MAP",
+        ]
+    );
+    let count = |t| p.section(t).count();
+    assert_eq!(count("SYMBOL & COMMENT"), 24);
+    assert_eq!(count("LADDER DIAGRAM"), 98);
+    assert_eq!(count("CROSS REFERENCE"), 80);
+    assert_eq!(count("BIT ADDRESS MAP"), 213);
+}
+
+#[test]
+fn prtdat_symbol_table() {
+    let raw = require_private!("PRTDAT.DMP");
+    let entries = symbols::parse(&Printout::from_bytes(&raw)).unwrap();
+
+    // Numbered 1..=1168 without gaps, every entry named.
+    assert_eq!(entries.len(), 1168);
+    for (i, e) in entries.iter().enumerate() {
+        assert_eq!(e.number as usize, i + 1, "line {}", e.line);
+        assert!(!e.symbol.name.is_empty(), "line {}", e.line);
+    }
+
+    let mut per_area: BTreeMap<char, usize> = BTreeMap::new();
+    for e in &entries {
+        *per_area.entry(e.symbol.address.area.letter()).or_default() += 1;
+    }
+    let expected = [
+        ('A', 65),
+        ('D', 43),
+        ('F', 53),
+        ('G', 148),
+        ('K', 31),
+        ('R', 662),
+        ('X', 86),
+        ('Y', 80),
+    ];
+    assert_eq!(per_area, BTreeMap::from(expected));
+
+    let with_comment = entries
+        .iter()
+        .filter(|e| !e.symbol.comment.is_empty())
+        .count();
+    assert_eq!(with_comment, 99);
+
+    // Exactly two byte-address symbols, as the last two entries.
+    let byte_entries: Vec<u32> = entries
+        .iter()
+        .filter(|e| e.symbol.address.bit.is_none())
+        .map(|e| e.number)
+        .collect();
+    assert_eq!(byte_entries, [1167, 1168]);
+
+    // Addresses are unique.
+    let mut addrs: Vec<_> = entries.iter().map(|e| e.symbol.address).collect();
+    addrs.sort();
+    addrs.dedup();
+    assert_eq!(addrs.len(), 1168);
+}
