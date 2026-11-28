@@ -6,11 +6,13 @@
 //! let image = fanuc_pmc::container::load(&bytes)?;
 //! let header = fanuc_pmc::header::Header::parse(&image.data)?;
 //! let symbols = fanuc_pmc::symbols::decode(&image.data, &header)?;
+//! let program = fanuc_pmc::ladder::decode(&image.data, &header)?;
 //! ```
 
 pub mod address_map;
 pub mod container;
 pub mod header;
+pub mod ladder;
 pub mod le;
 pub mod symbols;
 
@@ -33,4 +35,6 @@ pub enum Error {
     BadHeader(String),
     #[error("symbol table entry {index}: {message}")]
     BadSymbol { index: usize, message: String },
+    #[error("ladder at offset {offset:#06x}: {message}")]
+    BadInstruction { offset: usize, message: String },
 }

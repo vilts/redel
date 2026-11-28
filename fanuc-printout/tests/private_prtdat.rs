@@ -109,3 +109,26 @@ fn prtdat_cross_reference() {
         );
     }
 }
+
+#[test]
+fn ladder_pages_parse_the_same_in_both_printouts() {
+    use fanuc_printout::ladder;
+
+    let full = ladder::parse(&Printout::from_bytes(&require_private!("PRTDAT.DMP"))).unwrap();
+    let short = ladder::parse(&Printout::from_bytes(&require_private!("STAR_LADDER.TXT"))).unwrap();
+    assert_eq!(full.len(), 564);
+    assert_eq!(full.len(), short.len());
+    // Same content; only line numbers differ between the two files.
+    let content = |n: &ladder::LadderNet| {
+        let cells: Vec<_> = n.cells.iter().map(|c| (c.kind, c.address)).collect();
+        let boxes: Vec<_> = n
+            .functions
+            .iter()
+            .map(|f| (f.number, f.name.clone(), f.params.clone()))
+            .collect();
+        (n.number, n.first_step, cells, boxes)
+    };
+    for (a, b) in full.iter().zip(&short) {
+        assert_eq!(content(a), content(b), "net {}", a.number);
+    }
+}

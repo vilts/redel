@@ -6,6 +6,7 @@
 //! and splits the text into pages; section parsers such as
 //! [`symbols::parse`] then work on those pages.
 
+pub mod ladder;
 pub mod page;
 pub mod symbols;
 pub mod text;
