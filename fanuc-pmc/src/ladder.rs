@@ -361,6 +361,16 @@ pub fn split_nets(instructions: Vec<Instruction>) -> Vec<Net> {
     nets
 }
 
+/// The numbered resource a functional instruction uses, for the
+/// cross-reference: the timer of TMR and TMRB. Verified: these are the
+/// only function entries in the reference printout's cross reference.
+pub fn numbered_resource(f: &FunctionCall) -> Option<(String, u32)> {
+    match (f.number, f.params.first()) {
+        (3 | 24, Some(Param::Number(n))) => Some((f.name.clone(), *n)),
+        _ => None,
+    }
+}
+
 /// Mnemonic listing line, e.g. `RD.NOT X1008.4` or `SUB36 ADDB 0001 D100 …`.
 pub fn mnemonic(op: &Op, tables: &Tables) -> String {
     let bit = |code_kind: OpKind, b: &BitOperand| {

@@ -6,6 +6,8 @@ use fanuc_pmc::container::ContainerKind;
 
 use crate::document::{Document, ListingRow};
 use crate::ladder_view::{self, LadderLayout, LadderState};
+use crate::xref_view;
+use redel_core::XrefKey;
 
 /// A file picked or dropped, waiting to be decoded on the UI thread.
 type Pending = Arc<Mutex<Option<(String, Vec<u8>)>>>;
@@ -16,6 +18,7 @@ enum Tab {
     Ladder,
     Listing,
     Symbols,
+    Xref,
 }
 
 /// Top-level viewer state.
@@ -26,6 +29,8 @@ pub struct ViewerApp {
     error: Option<String>,
     tab: Tab,
     symbol_filter: String,
+    xref_filter: String,
+    selection: Option<XrefKey>,
     pending: Pending,
 }
 
@@ -38,6 +43,8 @@ impl ViewerApp {
             error: None,
             tab: Tab::Ladder,
             symbol_filter: String::new(),
+            xref_filter: String::new(),
+            selection: None,
             pending: Arc::default(),
         }
     }
@@ -60,6 +67,7 @@ impl ViewerApp {
             Ok(doc) => {
                 self.ladder = Some(LadderLayout::new(&doc));
                 self.ladder_state = LadderState::default();
+                self.selection = None;
                 self.document = Some(doc);
                 self.error = None;
             }
@@ -138,6 +146,7 @@ impl ViewerApp {
                 ui.selectable_value(&mut self.tab, Tab::Ladder, "Ladder");
                 ui.selectable_value(&mut self.tab, Tab::Listing, "Listing");
                 ui.selectable_value(&mut self.tab, Tab::Symbols, "Symbols");
+                ui.selectable_value(&mut self.tab, Tab::Xref, "Cross-reference");
                 ui.separator();
                 ui.label(&doc.file_name);
             } else {
@@ -175,7 +184,21 @@ impl eframe::App for ViewerApp {
                 Tab::Info => info_view(ui, doc),
                 Tab::Ladder => {
                     if let Some(layout) = &self.ladder {
-                        ladder_view::show(ui, doc, layout, &mut self.ladder_state);
+                        ladder_view::show(
+                            ui,
+                            doc,
+                            layout,
+                            &mut self.ladder_state,
+                            &mut self.selection,
+                        );
+                    }
+                }
+                Tab::Xref => {
+                    let jump = xref_view::show(ui, doc, &mut self.xref_filter, &mut self.selection);
+                    if let (Some(net), Some(layout)) = (jump, &self.ladder) {
+                        self.tab = Tab::Ladder;
+                        self.ladder_state.goto = net;
+                        self.ladder_state.scroll_to = layout.top_of(net);
                     }
                 }
                 Tab::Listing => listing_view(ui, doc),
@@ -235,7 +258,7 @@ fn welcome(ui: &mut egui::Ui) {
 fn info_view(ui: &mut egui::Ui, doc: &Document) {
     let rom = &doc.rom;
     let p = &rom.program;
-    egui::ScrollArea::vertical().show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt("info").show(ui, |ui| {
         ui.heading("Title data");
         egui::Grid::new("title")
             .num_columns(2)
@@ -290,6 +313,7 @@ fn info_view(ui: &mut egui::Ui, doc: &Document) {
 fn listing_view(ui: &mut egui::Ui, doc: &Document) {
     let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 4.0;
     TableBuilder::new(ui)
+        .id_salt("listing_table")
         .striped(true)
         .resizable(true)
         .column(Column::exact(56.0))
@@ -376,6 +400,7 @@ fn symbols_view(ui: &mut egui::Ui, doc: &Document, filter: &mut String) {
 
     let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 4.0;
     TableBuilder::new(ui)
+        .id_salt("symbols_table")
         .striped(true)
         .resizable(true)
         .column(Column::initial(90.0).at_least(60.0))

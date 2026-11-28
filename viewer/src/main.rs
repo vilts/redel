@@ -3,6 +3,7 @@
 mod app;
 mod document;
 mod ladder_view;
+mod xref_view;
 
 /// Native: `redel [file] [--net N]` opens the file at start, optionally
 /// at net N of the ladder.

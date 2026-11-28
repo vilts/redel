@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use fanuc_pmc::ladder::{RB2_TABLES, mnemonic};
+use fanuc_pmc::ladder::{RB2_TABLES, mnemonic, numbered_resource};
 use fanuc_pmc::rom::{self, Rom};
-use redel_core::{Address, Op};
+use redel_core::{Address, CrossReference, Op};
 
 /// One line of the mnemonic listing.
 pub enum ListingRow {
@@ -25,6 +25,7 @@ pub struct Document {
     pub file_size: usize,
     pub rom: Rom,
     pub listing: Vec<ListingRow>,
+    pub xref: CrossReference,
     symbol_of: HashMap<Address, usize>,
 }
 
@@ -52,11 +53,13 @@ impl Document {
         }
 
         let symbol_of = rom.program.symbol_index();
+        let xref = CrossReference::build(&rom.program, numbered_resource);
         Ok(Self {
             file_name,
             file_size: bytes.len(),
             rom,
             listing,
+            xref,
             symbol_of,
         })
     }
