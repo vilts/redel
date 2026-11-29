@@ -7,6 +7,7 @@ use redel_core::diff::{self, Edit, NetChange, SymbolChange};
 
 use crate::document::Document;
 use crate::ladder_view::{self, LadderLayout};
+use crate::theme::{self, Palette};
 
 /// A second ROM and how it differs from the open one.
 pub struct Comparison {
@@ -173,12 +174,17 @@ fn nets_view(
                 .id_salt("compare_list_scroll")
                 .auto_shrink(false)
                 .show(ui, |ui| {
+                    let pal = Palette::of(ui);
                     for (i, c) in changes.iter().enumerate() {
-                        let text = RichText::new(change_text(c)).monospace();
-                        if ui
-                            .selectable_label(state.selected == Some(i), text)
-                            .clicked()
-                        {
+                        let selected = state.selected == Some(i);
+                        let clicked = match &pal {
+                            Some(p) => change_row(ui, p, c, selected).clicked(),
+                            None => {
+                                let text = RichText::new(change_text(c)).monospace();
+                                ui.selectable_label(selected, text).clicked()
+                            }
+                        };
+                        if clicked {
                             state.selected = Some(i);
                         }
                     }
@@ -201,6 +207,7 @@ fn nets_view(
         .show(ui, |ui| {
             if let Some(a) = a {
                 ui.horizontal(|ui| {
+                    side_badge(ui, true);
                     ui.strong(format!("A: {}  N{a:05}", doc.file_name));
                     if ui.small_button("Show in ladder").clicked() {
                         show = Some(a);
@@ -212,7 +219,10 @@ fn nets_view(
             }
             ui.add_space(8.0);
             if let Some(b) = b {
-                ui.strong(format!("B: {}  N{b:05}", cmp.other.file_name));
+                ui.horizontal(|ui| {
+                    side_badge(ui, false);
+                    ui.strong(format!("B: {}  N{b:05}", cmp.other.file_name));
+                });
                 ladder_view::show_net(ui, &cmp.other, &cmp.layout, b);
             } else {
                 ui.weak("Not in B.");
@@ -244,16 +254,110 @@ fn instruction_diff(
             .unwrap_or_default()
     };
     let (la, lb) = (lines(a_doc, a), lines(b_doc, b));
-    let removed = Color32::from_rgb(200, 60, 60);
-    let added = Color32::from_rgb(40, 150, 60);
+    let pal = Palette::of(ui);
+    let (removed, added) = match &pal {
+        Some(p) => (p.removed_ink, p.blue),
+        None => (
+            Color32::from_rgb(200, 60, 60),
+            Color32::from_rgb(40, 150, 60),
+        ),
+    };
     for e in diff::align(&la, &lb, |x, y| x == y) {
-        let (text, color) = match e {
-            Edit::Keep(i, _) => (format!("  {}", la[i]), ui.visuals().text_color()),
-            Edit::Delete(i) => (format!("- {}", la[i]), removed),
-            Edit::Insert(j) => (format!("+ {}", lb[j]), added),
+        let (text, color, fill) = match e {
+            Edit::Keep(i, _) => (format!("  {}", la[i]), ui.visuals().text_color(), None),
+            Edit::Delete(i) => (
+                format!("- {}", la[i]),
+                removed,
+                pal.as_ref().map(|p| p.removed_bg),
+            ),
+            Edit::Insert(j) => (format!("+ {}", lb[j]), added, pal.as_ref().map(|p| p.tint)),
         };
-        ui.label(RichText::new(text).monospace().color(color));
+        let label = RichText::new(text).monospace().color(color);
+        match fill {
+            Some(fill) => {
+                egui::Frame::new()
+                    .fill(fill)
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::symmetric(6, 1))
+                    .show(ui, |ui| {
+                        ui.set_min_width(360.0);
+                        ui.label(label);
+                    });
+            }
+            None => {
+                ui.label(label);
+            }
+        }
     }
+}
+
+/// Modern: a coloured mark for the kind of change, the net, and what
+/// happened to it.
+fn change_row(ui: &mut egui::Ui, p: &Palette, c: &NetChange, selected: bool) -> egui::Response {
+    let (mark, fill, ink, net, what) = match *c {
+        NetChange::Changed { a, b } if a == b => {
+            ("~", p.output_bg, p.output_ink, a, "changed".to_owned())
+        }
+        NetChange::Changed { a, b } => ("~", p.output_bg, p.output_ink, a, format!("B: N{b:05}")),
+        NetChange::Removed { a } => ("-", p.removed_bg, p.removed_ink, a, "only in A".to_owned()),
+        NetChange::Added { b } => ("+", p.tint, p.blue, b, "only in B".to_owned()),
+        NetChange::Same { a, .. } => ("=", p.surface2, p.ink3, a, String::new()),
+    };
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, 6.0, p.tint);
+        painter.rect_filled(
+            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+            1.0,
+            p.blue,
+        );
+    } else if resp.hovered() {
+        painter.rect_filled(rect, 6.0, p.hover_bg);
+    }
+    let y = rect.center().y;
+    let badge =
+        egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, y), egui::vec2(22.0, 22.0));
+    painter.rect_filled(badge, 6.0, fill);
+    painter.text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        mark,
+        crate::fonts::bold(13.0),
+        ink,
+    );
+    let prefix = if matches!(c, NetChange::Added { .. }) {
+        "B: "
+    } else {
+        ""
+    };
+    painter.text(
+        egui::pos2(rect.left() + 40.0, y),
+        egui::Align2::LEFT_CENTER,
+        format!("{prefix}N{net:05}"),
+        crate::fonts::bold(13.0),
+        p.ink,
+    );
+    painter.text(
+        egui::pos2(rect.right() - 10.0, y),
+        egui::Align2::RIGHT_CENTER,
+        what,
+        egui::FontId::proportional(12.0),
+        p.ink2,
+    );
+    resp
+}
+
+/// Modern: a dark "A" or amber "B" square before a side's heading.
+fn side_badge(ui: &mut egui::Ui, a: bool) {
+    let Some(p) = Palette::of(ui) else { return };
+    let (text, fill, ink) = if a {
+        ("A", p.ink, p.surface)
+    } else {
+        ("B", p.amber, Color32::from_rgb(0x3D, 0x2A, 0x00))
+    };
+    theme::chip(ui, text, fill, ink, egui::Sense::hover());
 }
 
 fn symbols_view(ui: &mut egui::Ui, cmp: &Comparison) {

@@ -17,6 +17,7 @@ It runs in the browser (Rust compiled to WebAssembly) or as a desktop program. T
 - **I/O list**: every input (X) and output (Y) with symbol, comment and the nets using it; export as CSV or a printable PDF.
 - **Compare**: open a second version of the ROM to see which nets changed, were added or removed, both versions of a changed net side by side, and symbol and title differences.
 - **Navigation**: back/forward (Alt+Left/Right, mouse side buttons), a minimap of the whole ladder, find in the ladder.
+- **Looks**: Modern (default) or Classic, each light or dark, following the system theme unless you pick one.
 - **Export**: ladder diagram as PDF (A4), listing as text, symbols, cross-reference, alarms and I/O list as CSV, I/O list as PDF.
 
 Accepted files: ROM writer card-record files (80-byte records), Motorola S-record files punched out from the control, and raw ROM images; and, once a ROM is open, a PMC parameter backup in tape format.
@@ -48,7 +49,7 @@ cd viewer && trunk serve --release         # http://127.0.0.1:8080
 | `fanuc-printout` | Parser for FAPT LADDER-style text printouts, used to check the decoder |
 | `viewer` | The desktop and web user interface |
 
-The RB2 ROM format is described in [docs/rb2-rom-format.md](docs/rb2-rom-format.md), with each fact marked as verified or inferred.
+The RB2 ROM format is described in [docs/rb2-rom-format.md](docs/rb2-rom-format.md), with each fact marked as verified or inferred. Ideas not built yet are in [docs/roadmap.md](docs/roadmap.md).
 
 ## Test data
 
@@ -56,6 +57,8 @@ No machine ROMs or printouts are included; they are the machine builders' work. 
 
 ## Licence
 
-Apache-2.0. The viewer bundles the Hack Bold font (MIT and Bitstream Vera licences, see `viewer/assets/fonts/Hack-LICENSE.md`).
+Apache-2.0. The viewer bundles these fonts, with their licences in `viewer/assets/fonts/`:
+- Hack Bold (MIT and Bitstream Vera licences);
+- Inter, JetBrains Mono and Fira Mono (SIL Open Font License 1.1).
 
 This project is not affiliated with FANUC; "FANUC" and "PMC" are used only to say which ROMs it reads.

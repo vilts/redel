@@ -1,27 +1,54 @@
 //! Graphical ladder: each net painted from its grid layout.
 
-use eframe::egui::{
-    self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
-};
+use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use fanuc_pmc::ladder::{format_param, numbered_resource};
 use redel_core::layout::{CellKind, Diagram, FUNCTION_LINES_PER_ROW};
 use redel_core::{Address, FunctionCall, Param, Rung, Use, UseKind, XrefKey};
 
 use crate::document::Document;
+use crate::theme::{LadderStyle as Style, Palette};
 use crate::{minimap, trace, xref_view};
 
 /// Grid cell size in points.
-pub(crate) const CELL: Vec2 = vec2(84.0, 48.0);
+pub(crate) const CELL: Vec2 = vec2(84.0, 64.0);
 /// Space left of the left rail, for the net number and step.
 pub(crate) const MARGIN: f32 = 78.0;
 /// Space above the first net.
 pub(crate) const TOP: f32 = 8.0;
 /// Space below each net.
-pub(crate) const GAP: f32 = 12.0;
+pub(crate) const GAP: f32 = 16.0;
 /// Room right of the right rail for coil comments.
 const COMMENT_WIDTH: f32 = 280.0;
+/// Distance of a symbol's name and address from the middle of its row.
+const LABEL_OFFSET: f32 = 11.0;
 /// Contact and coil half-width.
 const SYMBOL_HALF: f32 = 7.0;
+
+/// A label of the ladder, with the style's letter spacing.
+fn label(
+    p: &egui::Painter,
+    s: &Style,
+    pos: Pos2,
+    align: Align2,
+    text: &str,
+    font: &egui::FontId,
+    color: egui::Color32,
+) {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: font.clone(),
+            extra_letter_spacing: s.label_spacing,
+            color,
+            ..Default::default()
+        },
+    );
+    let galley = p.layout_job(job);
+    let rect = align.anchor_size(pos, galley.size());
+    p.galley(rect.min, galley, color);
+}
 
 /// One net, laid out.
 pub struct NetDrawing {
@@ -411,9 +438,17 @@ pub fn show(
         let origin = rect.min;
         let painter = ui.painter_at(rect);
         let style = Style::new(ui);
+        if let Some(pal) = &style.modern {
+            paint_sheet(&painter, pal, origin, layout);
+        }
 
-        // Power rails, unbroken from the first net to the last.
-        let (y0, y1) = (origin.y + TOP, origin.y + layout.size.y - GAP);
+        // Power rails, unbroken from the first net to the last. Clipped to
+        // the view: lines tens of thousands of points long are not drawn.
+        let clip = painter.clip_rect();
+        let (y0, y1) = (
+            (origin.y + TOP).max(clip.top() - 10.0),
+            (origin.y + layout.size.y - GAP).min(clip.bottom() + 10.0),
+        );
         for x in [origin.x + MARGIN, origin.x + MARGIN + layout.rail_width] {
             painter.line_segment([pos2(x, y0), pos2(x, y1)], style.rail);
         }
@@ -538,40 +573,6 @@ impl Paint<'_> {
     }
 }
 
-struct Style {
-    line: Stroke,
-    rail: Stroke,
-    text: Color32,
-    weak: Color32,
-    hover: Color32,
-    selected: Color32,
-    found: Color32,
-    hovered_rung: Color32,
-    hovered_rung_border: Stroke,
-    small: FontId,
-    heading: FontId,
-}
-
-impl Style {
-    fn new(ui: &egui::Ui) -> Self {
-        let v = ui.visuals();
-        let text = v.text_color();
-        Self {
-            line: Stroke::new(1.4, text),
-            rail: Stroke::new(2.5, text),
-            text,
-            weak: v.weak_text_color(),
-            hover: v.selection.bg_fill.gamma_multiply(0.35),
-            selected: v.selection.bg_fill,
-            found: Color32::from_rgba_unmultiplied(250, 190, 0, 90),
-            hovered_rung: text.gamma_multiply(0.06),
-            hovered_rung_border: Stroke::new(1.0, text.gamma_multiply(0.35)),
-            small: FontId::monospace(11.0),
-            heading: FontId::proportional(13.0),
-        }
-    }
-}
-
 /// Paint one net; returns the cross-reference key under the pointer, if any.
 fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey> {
     let (p, s, doc, pointer) = (c.p, c.s, c.doc, c.pointer);
@@ -584,6 +585,24 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
         );
         p.rect_filled(r, 4.0, s.hovered_rung);
         p.rect_stroke(r, 4.0, s.hovered_rung_border, StrokeKind::Inside);
+        // The fill covers the rails; draw them again on top.
+        for x in [top_left.x + MARGIN, top_left.x + MARGIN + c.rail_width] {
+            p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], s.rail);
+        }
+    }
+    if let Some(pal) = &s.modern {
+        // Modern: a thin line between nets in the number column only, so
+        // nothing crosses the rails.
+        if net.top > TOP {
+            let y = top_left.y - GAP / 2.0;
+            p.line_segment(
+                [
+                    pos2(top_left.x + SHEET_INSET, y),
+                    pos2(top_left.x + MARGIN, y),
+                ],
+                Stroke::new(1.0, pal.border),
+            );
+        }
     }
     // Net number and first step left of the rail, beside the first row.
     let label_y = top_left.y + CELL.y / 2.0;
@@ -642,42 +661,54 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
                 let key = XrefKey::Address(b.address);
                 let under_pointer = pointer.is_some_and(|pt| r.contains(pt));
                 if xref_view::selects(c.selected, &key) {
-                    p.rect_filled(r.shrink(2.0), 4.0, s.selected);
+                    p.rect_filled(r.shrink(3.0), 6.0, s.selected);
                 } else if under_pointer {
                     p.rect_filled(r.shrink(2.0), 4.0, s.hover);
                 } else if c.found("", Some(b.address)) {
                     p.rect_filled(r.shrink(2.0), 4.0, s.found);
                 }
                 if under_pointer {
-                    hovered = Some(key);
+                    hovered = Some(key.clone());
                 }
                 let coil = matches!(cell.kind, CellKind::Coil(_));
-                paint_element(p, s, r, coil, b.negated);
+                let selected = s.modern.is_some() && xref_view::selects(c.selected, &key);
+                paint_element(p, s, r, coil, b.negated, selected);
+                let (name_color, address_color) = if selected {
+                    (s.selected_ink, s.selected_ink)
+                } else {
+                    (s.text, s.label_ink)
+                };
                 let name = doc.symbol(b.address).map(|sym| sym.name.as_str());
                 if let Some(name) = name {
-                    p.text(
-                        pos2(r.center().x, r.top() + 2.0),
-                        Align2::CENTER_TOP,
+                    label(
+                        p,
+                        s,
+                        pos2(r.center().x, r.center().y - LABEL_OFFSET),
+                        Align2::CENTER_BOTTOM,
                         name,
-                        s.small.clone(),
-                        s.text,
+                        &s.name,
+                        name_color,
                     );
                 }
-                p.text(
-                    pos2(r.center().x, r.bottom() - 2.0),
-                    Align2::CENTER_BOTTOM,
-                    b.address.to_string(),
-                    s.small.clone(),
-                    s.weak,
+                label(
+                    p,
+                    s,
+                    pos2(r.center().x, r.center().y + LABEL_OFFSET),
+                    Align2::CENTER_TOP,
+                    &b.address.to_string(),
+                    &s.address,
+                    address_color,
                 );
                 if coil {
                     if let Some(c) = doc.symbol(b.address).filter(|c| !c.comment.is_empty()) {
-                        p.text(
-                            pos2(right + 10.0, y),
+                        label(
+                            p,
+                            s,
+                            pos2(right + 12.0, y),
                             Align2::LEFT_CENTER,
                             &c.comment,
-                            s.small.clone(),
-                            s.weak,
+                            &s.comment,
+                            s.label_ink,
                         );
                     }
                 }
@@ -701,6 +732,8 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
             numbered_resource(&f.call).map(|(name, number)| XrefKey::Numbered { name, number });
         if resource.is_some() && c.selected == resource.as_ref() {
             p.rect_filled(body, 2.0, s.selected);
+        } else if let Some(pal) = &s.modern {
+            p.rect_filled(body, 3.0, pal.surface2);
         }
         p.rect_stroke(body, 2.0, s.line, StrokeKind::Middle);
         for &row in &f.input_rows {
@@ -712,7 +745,7 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
 
         // Header line (the instruction's numbered resource, if any), then
         // one line per parameter; address parameters are selectable.
-        let line_h = CELL.y / 2.0 - 4.0;
+        let line_h = 24.0;
         for (i, (text, address)) in function_lines(doc, &f.call).into_iter().enumerate() {
             let pos = pos2(body.left() + 6.0, body.top() + 4.0 + i as f32 * line_h);
             let found = c.found(&text, address);
@@ -745,25 +778,111 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
     hovered
 }
 
+/// Inset of the Modern sheet from the left of the ladder.
+const SHEET_INSET: f32 = 4.0;
+
+/// Modern: the grey ground and the white sheet the nets are drawn on.
+fn paint_sheet(p: &egui::Painter, pal: &Palette, origin: Pos2, layout: &LadderLayout) {
+    p.rect_filled(p.clip_rect(), 0.0, pal.bg);
+    // Clipped to the view (with room for the rounded ends to stay out of
+    // sight), as huge shapes are not drawn.
+    let clip = p.clip_rect().expand(20.0);
+    let sheet = Rect::from_min_max(
+        origin + vec2(SHEET_INSET, TOP - GAP / 2.0),
+        origin + vec2(layout.size.x - 8.0, layout.size.y - GAP / 2.0),
+    );
+    let sheet = Rect::from_x_y_ranges(
+        sheet.x_range(),
+        sheet.top().max(clip.top())..=sheet.bottom().min(clip.bottom()),
+    );
+    p.rect_filled(sheet, 10.0, pal.surface);
+    p.rect_stroke(
+        sheet,
+        10.0,
+        Stroke::new(1.0, pal.border),
+        StrokeKind::Inside,
+    );
+}
+
 /// A contact `-| |-` / `-|/|-` or a coil `-( )-` across cell `r`.
-fn paint_element(p: &egui::Painter, s: &Style, r: Rect, coil: bool, negated: bool) {
+fn paint_element(p: &egui::Painter, s: &Style, r: Rect, coil: bool, negated: bool, selected: bool) {
     let c = r.center();
-    let (l, rt) = (c.x - SYMBOL_HALF, c.x + SYMBOL_HALF);
-    p.line_segment([pos2(r.left(), c.y), pos2(l, c.y)], s.line);
-    p.line_segment([pos2(rt, c.y), pos2(r.right(), c.y)], s.line);
-    if coil {
-        p.circle_stroke(c, SYMBOL_HALF + 1.0, s.line);
-        if negated {
-            p.line_segment([pos2(l, c.y + 7.0), pos2(rt, c.y - 7.0)], s.line);
+    if s.modern.is_none() {
+        let (l, rt) = (c.x - SYMBOL_HALF, c.x + SYMBOL_HALF);
+        p.line_segment([pos2(r.left(), c.y), pos2(l, c.y)], s.line);
+        p.line_segment([pos2(rt, c.y), pos2(r.right(), c.y)], s.line);
+        if coil {
+            p.circle_stroke(c, SYMBOL_HALF + 1.0, s.line);
+            if negated {
+                p.line_segment([pos2(l, c.y + 7.0), pos2(rt, c.y - 7.0)], s.line);
+            }
+        } else {
+            for x in [l, rt] {
+                p.line_segment([pos2(x, c.y - 8.0), pos2(x, c.y + 8.0)], s.line);
+            }
+            if negated {
+                p.line_segment(
+                    [pos2(l - 2.0, c.y + 7.0), pos2(rt + 2.0, c.y - 7.0)],
+                    s.line,
+                );
+            }
         }
+        return;
+    }
+
+    // Modern: heavier plates and brackets; the wires end where they start.
+    let ink = if selected {
+        s.selected_ink
     } else {
-        for x in [l, rt] {
-            p.line_segment([pos2(x, c.y - 8.0), pos2(x, c.y + 8.0)], s.line);
-        }
+        s.element.color
+    };
+    let stroke = Stroke::new(s.element.width, ink);
+    // Low enough to clear the symbol name above and the address below.
+    let half_h = 8.5;
+    if coil {
+        // Two arcs, `(` and `)`, of radius RAD ending at (±HALF_GAP, ±half_h).
+        const RAD: f32 = 10.5;
+        const HALF_GAP: f32 = 4.5;
+        let alpha = (half_h / RAD).asin();
+        let arc = |center_x: f32, from: f32| {
+            (0..=12)
+                .map(|i| {
+                    let a = from + 2.0 * alpha * i as f32 / 12.0;
+                    pos2(center_x + RAD * a.cos(), c.y + RAD * a.sin())
+                })
+                .collect::<Vec<_>>()
+        };
+        let left_center = c.x - HALF_GAP + RAD * alpha.cos();
+        let right_center = c.x + HALF_GAP - RAD * alpha.cos();
+        p.add(egui::Shape::line(
+            arc(left_center, std::f32::consts::PI - alpha),
+            stroke,
+        ));
+        p.add(egui::Shape::line(arc(right_center, -alpha), stroke));
+        let (l, rt) = (left_center - RAD, right_center + RAD);
+        p.line_segment([pos2(r.left(), c.y), pos2(l, c.y)], s.line);
+        p.line_segment([pos2(rt, c.y), pos2(r.right(), c.y)], s.line);
         if negated {
             p.line_segment(
-                [pos2(l - 2.0, c.y + 7.0), pos2(rt + 2.0, c.y - 7.0)],
-                s.line,
+                [pos2(c.x - 4.0, c.y + 7.0), pos2(c.x + 4.0, c.y - 7.0)],
+                stroke,
+            );
+        }
+    } else {
+        let (l, rt) = (c.x - SYMBOL_HALF, c.x + SYMBOL_HALF);
+        p.line_segment([pos2(r.left(), c.y), pos2(l, c.y)], s.line);
+        p.line_segment([pos2(rt, c.y), pos2(r.right(), c.y)], s.line);
+        for x in [l, rt] {
+            p.line_segment([pos2(x, c.y - half_h), pos2(x, c.y + half_h)], stroke);
+        }
+        if negated {
+            // The slash sits between the plates.
+            p.line_segment(
+                [
+                    pos2(l + 3.0, c.y + half_h - 1.0),
+                    pos2(rt - 3.0, c.y - half_h + 1.0),
+                ],
+                stroke,
             );
         }
     }

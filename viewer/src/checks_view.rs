@@ -25,6 +25,14 @@ pub struct Findings {
 }
 
 impl Findings {
+    /// Number of findings of all kinds.
+    pub fn total(&self) -> usize {
+        self.multiple_coils.len()
+            + self.read_never_written.len()
+            + self.unused_symbols.len()
+            + self.without_symbol.len()
+    }
+
     pub fn new(doc: &Document) -> Self {
         let p = &doc.rom.program;
         let plain = |(address, nets): (Address, Vec<u32>)| Finding {

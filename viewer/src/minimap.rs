@@ -11,7 +11,7 @@ use redel_core::layout::CellKind;
 
 use crate::document::Document;
 use crate::ladder_view::{self, CELL, GAP, LadderLayout, LadderState, MARGIN, TOP};
-use crate::xref_view;
+use crate::{theme, xref_view};
 
 /// Width of the minimap in points.
 pub const WIDTH: f32 = 96.0;
@@ -26,7 +26,8 @@ const ARROW: f32 = 5.0;
 
 /// The ladder drawn into a texture, for one pixel size and theme.
 pub struct Cache {
-    key: (usize, usize, bool),
+    /// Pixel size and the colour it was drawn in (changes with theme and look).
+    key: (usize, usize, Color32),
     texture: TextureHandle,
 }
 
@@ -46,8 +47,8 @@ pub fn show(
     let rect = Rect::from_min_size(full.min, vec2(full.width(), layout.size.y * scale_y));
     let response = ui.allocate_rect(full, Sense::click_and_drag());
     let painter = ui.painter_at(full);
-    let v = ui.visuals();
-    painter.rect_filled(full, 0.0, v.extreme_bg_color);
+    let style = theme::MinimapStyle::new(ui);
+    painter.rect_filled(full, 0.0, style.background);
 
     // The miniature, redrawn only when its pixel size or the theme changes.
     let ppp = ui.ctx().pixels_per_point();
@@ -55,9 +56,9 @@ pub fn show(
         (rect.width() * ppp).round().max(1.0) as usize,
         (rect.height() * ppp).round().max(1.0) as usize,
     );
-    let key = (size.0, size.1, v.dark_mode);
+    let key = (size.0, size.1, style.lines);
     if state.minimap.as_ref().is_none_or(|c| c.key != key) {
-        let image = draw(layout, size, v.weak_text_color());
+        let image = draw(layout, size, style.lines);
         let texture = ui
             .ctx()
             .load_texture("ladder_minimap", image, TextureOptions::LINEAR);
@@ -86,7 +87,7 @@ pub fn show(
         }
     };
     if let Some(key) = selection {
-        let selected = Color32::from_rgba_unmultiplied(86, 152, 242, 80);
+        let selected = style.selected;
         let mut last = None;
         let mut nets: Vec<u32> = xref_view::uses_with_bits(doc, key)
             .iter()
@@ -100,7 +101,7 @@ pub fn show(
             }
         }
     }
-    let found = Color32::from_rgb(240, 170, 0);
+    let found = style.found;
     for &n in state.find.hits() {
         mark(n, rect.right() - RULER, found);
     }
@@ -110,15 +111,11 @@ pub fn show(
         pos2(rect.left(), rect.top() + state.offset * scale_y),
         vec2(rect.width(), (state.view_height * scale_y).max(MARK_MIN)),
     );
-    painter.rect_filled(
-        shown,
-        2.0,
-        Color32::from_rgba_unmultiplied(245, 205, 40, 120),
-    );
+    painter.rect_filled(shown, 2.0, style.view_fill);
     painter.rect_stroke(
         shown,
         2.0,
-        egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 145, 0, 230)),
+        egui::Stroke::new(1.0, style.view_stroke),
         egui::StrokeKind::Inside,
     );
 
@@ -132,7 +129,7 @@ pub fn show(
     if let Some(at) = at {
         let y = rect.top() + at * scale_y;
         let x = rect.left() + 1.0;
-        let color = v.strong_text_color();
+        let color = style.arrow;
         painter.add(egui::Shape::convex_polygon(
             vec![
                 pos2(x, y - ARROW),

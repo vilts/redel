@@ -1,10 +1,12 @@
 //! Cross-reference: the uses panel and the Cross-reference tab.
 
-use eframe::egui::{self, Sense};
+use eframe::egui::{self, Color32, Sense, Stroke};
 use egui_extras::{Column, TableBuilder};
 use redel_core::{Use, UseKind, XrefKey};
 
 use crate::document::Document;
+use crate::fonts;
+use crate::theme::Palette;
 
 /// Short text for a key: `X1008.4` or `TMR 8`.
 pub fn key_text(key: &XrefKey) -> String {
@@ -120,6 +122,9 @@ pub fn uses_panel(
     close: &mut bool,
     hovered: &mut Option<KeyedUse>,
 ) -> Option<KeyedUse> {
+    if let Some(pal) = Palette::of(ui) {
+        return uses_panel_modern(ui, &pal, doc, key, close, hovered);
+    }
     let mut jump = None;
     ui.horizontal(|ui| {
         ui.heading("Uses");
@@ -159,6 +164,207 @@ pub fn uses_panel(
             }
         });
     jump
+}
+
+/// Modern uses panel: the address large, then its symbol, comment and
+/// what it is; a button to its coil; the uses split into written, read and
+/// function boxes, for a byte grouped by bit.
+fn uses_panel_modern(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    doc: &Document,
+    key: &XrefKey,
+    close: &mut bool,
+    hovered: &mut Option<KeyedUse>,
+) -> Option<KeyedUse> {
+    let mut jump = None;
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(key_text(key))
+                .font(fonts::bold(18.0))
+                .color(pal.ink),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Close").clicked() {
+                *close = true;
+            }
+        });
+    });
+    if let XrefKey::Address(a) = key {
+        match doc.symbol(*a) {
+            Some(s) => {
+                ui.label(
+                    egui::RichText::new(&s.name)
+                        .font(fonts::strong(15.0))
+                        .color(pal.ink),
+                );
+                if s.comment.is_empty() {
+                    ui.weak("No comment in the ROM");
+                } else {
+                    ui.label(&s.comment);
+                }
+            }
+            None => {
+                ui.weak("No symbol");
+            }
+        }
+        if let Some(what) = fanuc_pmc::areas::describe(*a) {
+            ui.label(egui::RichText::new(what).size(12.0).color(pal.ink2));
+        }
+    }
+    if let Some(value) = doc.key_value(key) {
+        ui.label(value);
+    }
+    let coils = crate::trace::coils(doc, key);
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        let go = egui::Button::new(egui::RichText::new("Go to coil").color(Color32::WHITE))
+            .fill(pal.blue)
+            .stroke(Stroke::NONE);
+        if ui
+            .add_enabled(!coils.is_empty(), go)
+            .on_hover_text("Show the rung that sets it (or double-click it in the ladder)")
+            .on_disabled_hover_text("Not set by a coil in the ladder")
+            .clicked()
+        {
+            jump = coils.first().map(|u| (key.clone(), (*u).clone()));
+        }
+        if let Some(set) = crate::trace::summary(doc, key) {
+            ui.label(egui::RichText::new(set).size(12.0).color(pal.ink3));
+        }
+    });
+    ui.add_space(6.0);
+    ui.separator();
+
+    egui::ScrollArea::vertical()
+        .id_salt("uses")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            let all = uses_with_bits(doc, key);
+            // Groups: the key's own uses, then each bit of a byte.
+            let mut groups: Vec<(XrefKey, Vec<&Use>)> = Vec::new();
+            for (k, u) in all {
+                match groups.last_mut() {
+                    Some((g, list)) if *g == k => list.push(u),
+                    _ => groups.push((k, vec![u])),
+                }
+            }
+            for (k, uses) in groups {
+                if &k != key {
+                    ui.add_space(12.0);
+                    let XrefKey::Address(bit) = &k else { continue };
+                    let name = doc.symbol(*bit).map_or("", |s| s.name.as_str());
+                    ui.label(
+                        egui::RichText::new(format!("{bit}  {name}"))
+                            .font(fonts::bold(13.0))
+                            .color(pal.ink),
+                    );
+                }
+                let section = |k: &UseKind| match k {
+                    UseKind::Coil => 0,
+                    UseKind::Contact { .. } => 1,
+                    UseKind::Function { .. } => 2,
+                };
+                for (i, title) in ["Written", "Read", "In function boxes"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let list: Vec<&&Use> = uses.iter().filter(|u| section(&u.kind) == i).collect();
+                    if list.is_empty() {
+                        continue;
+                    }
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(format!("{} · {}", title.to_uppercase(), list.len()))
+                            .font(fonts::strong(10.5))
+                            .color(pal.ink3),
+                    );
+                    ui.add_space(2.0);
+                    for u in list {
+                        let resp = use_row(ui, pal, u).on_hover_text("Show this net in the ladder");
+                        if resp.hovered() {
+                            *hovered = Some((k.clone(), (*u).clone()));
+                        }
+                        if resp.clicked() {
+                            jump = Some((k.clone(), (*u).clone()));
+                        }
+                    }
+                }
+            }
+        });
+    jump
+}
+
+/// One use: a mark for its kind, the net, the step and what it is.
+fn use_row(ui: &mut egui::Ui, pal: &Palette, u: &Use) -> egui::Response {
+    let height = 30.0;
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, 6.0, pal.surface2);
+        p.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.0, pal.hover_frame),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let y = rect.center().y;
+    let mark = egui::pos2(rect.left() + 14.0, y);
+    match u.kind {
+        UseKind::Coil => {
+            p.rect_filled(
+                egui::Rect::from_center_size(mark, egui::vec2(8.0, 8.0)),
+                2.0,
+                pal.amber,
+            );
+        }
+        UseKind::Contact { .. } => {
+            p.circle_stroke(mark, 4.0, Stroke::new(1.5, pal.ink2));
+        }
+        UseKind::Function { .. } => {
+            p.rect_stroke(
+                egui::Rect::from_center_size(mark, egui::vec2(9.0, 8.0)),
+                1.0,
+                Stroke::new(1.5, pal.ink2),
+                egui::StrokeKind::Middle,
+            );
+        }
+    }
+    let x = rect.left() + 28.0;
+    let net = p.layout_no_wrap(format!("N{:05}", u.net), fonts::bold(13.0), pal.ink);
+    let net_w = net.size().x;
+    p.galley(egui::pos2(x, y - net.size().y / 2.0), net, pal.ink);
+    p.text(
+        egui::pos2(x + net_w + 10.0, y),
+        egui::Align2::LEFT_CENTER,
+        format!("step {}", u.step),
+        egui::FontId::monospace(11.5),
+        pal.ink3,
+    );
+    let what = match &u.kind {
+        UseKind::Contact { negated: true } => "contact, inverted".to_owned(),
+        UseKind::Contact { negated: false } => "contact".to_owned(),
+        UseKind::Coil => "coil".to_owned(),
+        UseKind::Function {
+            number,
+            name,
+            index,
+        } => match index {
+            Some(i) => format!("SUB{number} {name} #{}", i + 1),
+            None => format!("SUB{number} {name}"),
+        },
+    };
+    p.text(
+        egui::pos2(rect.right() - 10.0, y),
+        egui::Align2::RIGHT_CENTER,
+        what,
+        egui::FontId::proportional(12.0),
+        pal.ink2,
+    );
+    resp
 }
 
 /// The uses panel on the right of a tab, when something is selected.

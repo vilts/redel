@@ -14,6 +14,8 @@ mod params_view;
 mod pdf;
 mod save;
 mod search;
+mod symbols_view;
+mod theme;
 mod trace;
 mod xref_view;
 

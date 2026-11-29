@@ -9,7 +9,10 @@ use crate::export::Export;
 use crate::ladder_view::{self, LadderLayout, LadderState};
 use crate::save::{self, Notice};
 use crate::search::{self, SearchState};
-use crate::{alarms_view, checks_view, compare_view, io_view, params_view, xref_view};
+use crate::{
+    alarms_view, checks_view, compare_view, fonts, io_view, params_view, symbols_view, theme,
+    xref_view,
+};
 use redel_core::XrefKey;
 
 /// A file picked or dropped, waiting to be decoded on the UI thread.
@@ -78,7 +81,8 @@ pub struct ViewerApp {
 
 impl ViewerApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        crate::fonts::install(&cc.egui_ctx);
+        let ctx = &cc.egui_ctx;
+        crate::theme::apply(ctx, crate::theme::look(ctx));
         Self::empty()
     }
 
@@ -335,15 +339,32 @@ impl ViewerApp {
         })
     }
 
-    /// The top bar; returns a back/forward button press (Some(true) = back).
+    /// The toolbar; returns a back/forward button press (Some(true) = back).
     fn top_bar(&mut self, ui: &mut egui::Ui) -> Option<bool> {
         let mut nav = None;
         ui.horizontal(|ui| {
-            if ui.button("Open…").clicked() {
+            ui.label(egui::RichText::new("redel").font(fonts::strong(16.0)));
+            ui.add_space(6.0);
+            if ui
+                .button("Open…")
+                .on_hover_text("Open a ROM, or its PMC parameter backup")
+                .clicked()
+            {
                 self.pick_file(ui.ctx(), Target::Main);
             }
-            ui.separator();
+            match &self.document {
+                Some(doc) => {
+                    ui.label(egui::RichText::new(&doc.file_name).font(fonts::bold(13.0)));
+                    if let Some((name, _)) = &doc.params {
+                        ui.weak(format!("+ {name}"));
+                    }
+                }
+                None => {
+                    ui.weak("No file open");
+                }
+            }
             if self.document.is_some() {
+                ui.separator();
                 if ui
                     .add_enabled(!self.back.is_empty(), egui::Button::new("Back"))
                     .on_hover_text("Back to where you came from (Alt+Left, mouse back button)")
@@ -358,45 +379,150 @@ impl ViewerApp {
                 {
                     nav = Some(false);
                 }
-                ui.separator();
-            }
-            if let Some(doc) = &self.document {
-                ui.selectable_value(&mut self.tab, Tab::Info, "Info");
-                ui.selectable_value(&mut self.tab, Tab::Ladder, "Ladder");
-                ui.selectable_value(&mut self.tab, Tab::Listing, "Listing");
-                ui.selectable_value(&mut self.tab, Tab::Symbols, "Symbols");
-                ui.selectable_value(&mut self.tab, Tab::Xref, "Cross-reference");
-                ui.selectable_value(&mut self.tab, Tab::Alarms, "Alarms");
-                ui.selectable_value(&mut self.tab, Tab::Params, "Parameters");
-                ui.selectable_value(&mut self.tab, Tab::Io, "I/O");
-                ui.selectable_value(&mut self.tab, Tab::Checks, "Checks");
-                ui.selectable_value(&mut self.tab, Tab::Compare, "Compare");
-                ui.selectable_value(&mut self.tab, Tab::Search, "Search");
-                ui.separator();
-                ui.menu_button("Export", |ui| {
-                    for e in Export::ALL {
-                        if ui.button(e.label()).clicked() {
-                            let bytes = e.render(doc);
-                            save::save(
-                                e.file_name(&doc.file_name),
-                                bytes,
-                                self.notice.clone(),
-                                ui.ctx().clone(),
-                            );
-                            ui.close();
-                        }
-                    }
-                });
-                ui.label(&doc.file_name);
-            } else {
-                ui.label("No file open");
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button(egui::RichText::new("About").small(), about);
                 theme_menu(ui);
+                if let Some(doc) = &self.document {
+                    ui.menu_button("Export", |ui| {
+                        for e in Export::ALL {
+                            if ui.button(e.label()).clicked() {
+                                let bytes = e.render(doc);
+                                save::save(
+                                    e.file_name(&doc.file_name),
+                                    bytes,
+                                    self.notice.clone(),
+                                    ui.ctx().clone(),
+                                );
+                                ui.close();
+                            }
+                        }
+                    });
+                }
             });
         });
         nav
     }
+
+    /// The row of tabs, with counts where they help.
+    fn tab_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(doc) = &self.document else { return };
+        let p = &doc.rom.program;
+        let findings = self.findings.as_ref().map(checks_view::Findings::total);
+        let changes = self.compare.as_ref().map(|c| c.changes().count());
+        let io = self.io.count(doc);
+        let tabs: [(Tab, &str, Option<usize>); 11] = [
+            (Tab::Info, "Info", None),
+            (Tab::Ladder, "Ladder", Some(p.nets.len())),
+            (Tab::Listing, "Listing", None),
+            (Tab::Symbols, "Symbols", Some(p.symbols.len())),
+            (Tab::Xref, "Cross-reference", None),
+            (Tab::Alarms, "Alarms", Some(p.messages.len())),
+            (Tab::Params, "Parameters", None),
+            (Tab::Io, "I/O", Some(io)),
+            (Tab::Checks, "Checks", findings),
+            (Tab::Compare, "Compare", changes),
+            (Tab::Search, "Search", None),
+        ];
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (tab, label, count) in tabs {
+                if tab_button(ui, self.tab == tab, label, count) {
+                    self.tab = tab;
+                }
+            }
+        });
+    }
+
+    /// The status bar: what is open, and what is selected.
+    fn status_bar(&self, ui: &mut egui::Ui) {
+        let Some(doc) = &self.document else { return };
+        let p = &doc.rom.program;
+        ui.horizontal(|ui| {
+            let small = |ui: &mut egui::Ui, text: String| {
+                ui.label(egui::RichText::new(text).small().weak());
+            };
+            small(ui, doc.rom.pmc_type().to_string());
+            small(ui, format!("{} nets · {} steps", p.nets.len(), p.steps()));
+            small(
+                ui,
+                match &doc.params {
+                    Some((name, _)) => format!("parameters: {name}"),
+                    None => "no parameter backup".to_owned(),
+                },
+            );
+            if let Some(key) = &self.selection {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let uses = xref_view::uses_with_bits(doc, key).len();
+                    let name = match key {
+                        XrefKey::Address(a) => doc
+                            .symbol(*a)
+                            .map_or_else(|| a.to_string(), |s| format!("{a} {}", s.name)),
+                        other => xref_view::key_text(other),
+                    };
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{name} · {uses} use{}",
+                            if uses == 1 { "" } else { "s" }
+                        ))
+                        .font(egui::FontId::monospace(11.0)),
+                    );
+                });
+            }
+        });
+    }
+}
+
+/// One tab: Modern draws a label with an underline and a count pill;
+/// Classic a plain selectable label. Returns whether it was clicked.
+fn tab_button(ui: &mut egui::Ui, selected: bool, label: &str, count: Option<usize>) -> bool {
+    let Some(pal) = theme::Palette::of(ui) else {
+        return ui.selectable_label(selected, label).clicked();
+    };
+    let font = if selected {
+        fonts::strong(13.5)
+    } else {
+        egui::FontId::proportional(13.5)
+    };
+    let ink = if selected { pal.ink } else { pal.ink2 };
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
+    let pill = count.map(|n| {
+        let color = if selected { pal.blue } else { pal.ink3 };
+        ui.painter()
+            .layout_no_wrap(n.to_string(), fonts::strong(11.0), color)
+    });
+    let pad = 12.0;
+    let pill_w = pill.as_ref().map_or(0.0, |g| g.size().x + 12.0 + 6.0);
+    let size = egui::vec2(text.size().x + pill_w + 2.0 * pad, 36.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let painter = ui.painter();
+    if response.hovered() && !selected {
+        painter.rect_filled(rect.shrink2(egui::vec2(0.0, 4.0)), 6.0, pal.hover_bg);
+    }
+    let y = rect.center().y;
+    let text_pos = egui::pos2(rect.left() + pad, y - text.size().y / 2.0);
+    let text_w = text.size().x;
+    painter.galley(text_pos, text, ink);
+    if let Some(g) = pill {
+        let r = egui::Rect::from_min_size(
+            egui::pos2(text_pos.x + text_w + 6.0, y - 9.0),
+            egui::vec2(g.size().x + 12.0, 18.0),
+        );
+        painter.rect_filled(r, 9.0, if selected { pal.tint } else { pal.surface2 });
+        painter.galley(
+            egui::pos2(r.left() + 6.0, y - g.size().y / 2.0),
+            g,
+            pal.ink3,
+        );
+    }
+    if selected {
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 4.0, rect.bottom() - 2.0),
+            egui::pos2(rect.right() - 4.0, rect.bottom()),
+        );
+        painter.rect_filled(bar, 1.0, pal.blue);
+    }
+    response.clicked()
 }
 
 impl eframe::App for ViewerApp {
@@ -428,9 +554,32 @@ impl eframe::App for ViewerApp {
             }
         }
 
+        let modern = theme::Palette::of(ui);
+        let base_frame = egui::Frame::side_top_panel(ui.style());
+        let bar_frame = |margin: egui::Margin| {
+            let mut f = base_frame.inner_margin(margin);
+            if let Some(p) = &modern {
+                f = f.fill(p.surface);
+            }
+            f
+        };
         let nav = egui::Panel::top("top_bar")
+            .frame(bar_frame(egui::Margin::symmetric(12, 8)))
             .show(ui, |ui| self.top_bar(ui))
             .inner;
+        if self.document.is_some() {
+            let margin = if modern.is_some() {
+                egui::Margin::symmetric(8, 0)
+            } else {
+                egui::Margin::symmetric(8, 4)
+            };
+            egui::Panel::top("tab_bar")
+                .frame(bar_frame(margin))
+                .show(ui, |ui| self.tab_bar(ui));
+            egui::Panel::bottom("status_bar")
+                .frame(bar_frame(egui::Margin::symmetric(12, 4)))
+                .show(ui, |ui| self.status_bar(ui));
+        }
         if let Some(back) = nav {
             self.go(back);
             moved = true;
@@ -477,7 +626,7 @@ impl eframe::App for ViewerApp {
                         );
                     }
                 }
-                Tab::Xref | Tab::Alarms | Tab::Params | Tab::Io | Tab::Checks => {
+                Tab::Xref | Tab::Alarms | Tab::Symbols | Tab::Params | Tab::Io | Tab::Checks => {
                     let jump = match self.tab {
                         Tab::Xref => {
                             xref_view::show(ui, doc, &mut self.xref_filter, &mut self.selection)
@@ -485,6 +634,12 @@ impl eframe::App for ViewerApp {
                         Tab::Alarms => {
                             alarms_view::show(ui, doc, &mut self.alarm_filter, &mut self.selection)
                         }
+                        Tab::Symbols => symbols_view::show(
+                            ui,
+                            doc,
+                            &mut self.symbol_filter,
+                            &mut self.selection,
+                        ),
                         Tab::Params => params_view::show(ui, doc, &mut self.selection),
                         Tab::Io => io_view::show(ui, doc, &mut self.io, &mut self.selection),
                         _ => {
@@ -517,7 +672,6 @@ impl eframe::App for ViewerApp {
                     }
                 }
                 Tab::Listing => listing_view(ui, doc),
-                Tab::Symbols => symbols_view(ui, doc, &mut self.symbol_filter),
                 Tab::Compare => {
                     if let Some(layout) = &self.ladder {
                         compare_action = compare_view::show(
@@ -583,6 +737,51 @@ fn theme_menu(ui: &mut egui::Ui) {
     if pref != ui.ctx().options(|o| o.theme_preference) {
         ui.ctx().set_theme(pref);
     }
+
+    let current = theme::look(ui.ctx());
+    let mut look = current;
+    egui::ComboBox::from_id_salt("look")
+        .selected_text(format!("Look: {}", look.label()))
+        .show_ui(ui, |ui| {
+            for l in theme::Look::ALL {
+                ui.selectable_value(&mut look, l, l.label());
+            }
+        });
+    if look != current {
+        theme::set_look(ui.ctx(), look);
+    }
+}
+
+/// The About popup: version, build and the main libraries.
+fn about(ui: &mut egui::Ui) {
+    ui.set_min_width(260.0);
+    ui.strong(format!("redel {}", env!("CARGO_PKG_VERSION")));
+    ui.label(env!("CARGO_PKG_DESCRIPTION"));
+    ui.hyperlink(env!("CARGO_PKG_REPOSITORY"));
+    ui.separator();
+    egui::Grid::new("about").num_columns(2).show(ui, |ui| {
+        let target = if cfg!(target_arch = "wasm32") {
+            "web"
+        } else {
+            std::env::consts::OS
+        };
+        for (what, value) in [
+            ("Built", env!("REDEL_BUILD_TIME")),
+            ("Commit", env!("REDEL_COMMIT")),
+            ("Runs on", target),
+            ("Compiler", env!("REDEL_RUSTC")),
+            ("eframe", env!("REDEL_EFRAME")),
+            ("egui", env!("REDEL_EGUI")),
+            ("egui_extras", env!("REDEL_EGUI_EXTRAS")),
+            ("rfd", env!("REDEL_RFD")),
+        ] {
+            ui.weak(what);
+            ui.monospace(value);
+            ui.end_row();
+        }
+    });
+    ui.separator();
+    ui.weak(format!("Licence {}", env!("CARGO_PKG_LICENSE")));
 }
 
 fn welcome(ui: &mut egui::Ui) {
@@ -715,69 +914,6 @@ fn listing_view(ui: &mut egui::Ui, doc: &Document) {
                         });
                     }
                 }
-            });
-        });
-}
-
-fn symbols_view(ui: &mut egui::Ui, doc: &Document, filter: &mut String) {
-    ui.horizontal(|ui| {
-        ui.label("Filter:");
-        ui.add(
-            egui::TextEdit::singleline(filter)
-                .hint_text("address, symbol or comment")
-                .desired_width(240.0),
-        );
-        if !filter.is_empty() && ui.small_button("Clear").clicked() {
-            filter.clear();
-        }
-    });
-
-    let needle = filter.trim().to_uppercase();
-    let symbols: Vec<&redel_core::Symbol> = doc
-        .rom
-        .program
-        .symbols
-        .iter()
-        .filter(|s| {
-            needle.is_empty()
-                || s.address.to_string().contains(&needle)
-                || s.name.to_uppercase().contains(&needle)
-                || s.comment.to_uppercase().contains(&needle)
-        })
-        .collect();
-    ui.weak(format!(
-        "{} of {} symbols",
-        symbols.len(),
-        doc.rom.program.symbols.len()
-    ));
-
-    let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 4.0;
-    TableBuilder::new(ui)
-        .id_salt("symbols_table")
-        .striped(true)
-        .resizable(true)
-        .column(Column::initial(90.0).at_least(60.0))
-        .column(Column::initial(80.0).at_least(50.0))
-        .column(Column::remainder())
-        .header(row_height, |mut h| {
-            for title in ["Address", "Symbol", "Comment"] {
-                h.col(|ui| {
-                    ui.strong(title);
-                });
-            }
-        })
-        .body(|body| {
-            body.rows(row_height, symbols.len(), |mut row| {
-                let s = symbols[row.index()];
-                row.col(|ui| {
-                    ui.monospace(s.address.to_string());
-                });
-                row.col(|ui| {
-                    ui.monospace(&s.name);
-                });
-                row.col(|ui| {
-                    ui.label(&s.comment);
-                });
             });
         });
 }
