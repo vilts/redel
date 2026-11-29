@@ -5,8 +5,11 @@ use egui_extras::{Column, TableBuilder};
 use fanuc_pmc::container::ContainerKind;
 
 use crate::document::{Document, ListingRow};
+use crate::export::Export;
 use crate::ladder_view::{self, LadderLayout, LadderState};
-use crate::xref_view;
+use crate::save::{self, Notice};
+use crate::search::{self, SearchState};
+use crate::{alarms_view, xref_view};
 use redel_core::XrefKey;
 
 /// A file picked or dropped, waiting to be decoded on the UI thread.
@@ -19,6 +22,8 @@ enum Tab {
     Listing,
     Symbols,
     Xref,
+    Alarms,
+    Search,
 }
 
 /// Top-level viewer state.
@@ -30,7 +35,10 @@ pub struct ViewerApp {
     tab: Tab,
     symbol_filter: String,
     xref_filter: String,
+    alarm_filter: String,
+    search: SearchState,
     selection: Option<XrefKey>,
+    notice: Notice,
     pending: Pending,
 }
 
@@ -44,7 +52,10 @@ impl ViewerApp {
             tab: Tab::Ladder,
             symbol_filter: String::new(),
             xref_filter: String::new(),
+            alarm_filter: String::new(),
+            search: SearchState::default(),
             selection: None,
+            notice: Notice::default(),
             pending: Arc::default(),
         }
     }
@@ -147,7 +158,23 @@ impl ViewerApp {
                 ui.selectable_value(&mut self.tab, Tab::Listing, "Listing");
                 ui.selectable_value(&mut self.tab, Tab::Symbols, "Symbols");
                 ui.selectable_value(&mut self.tab, Tab::Xref, "Cross-reference");
+                ui.selectable_value(&mut self.tab, Tab::Alarms, "Alarms");
+                ui.selectable_value(&mut self.tab, Tab::Search, "Search");
                 ui.separator();
+                ui.menu_button("Export", |ui| {
+                    for e in Export::ALL {
+                        if ui.button(e.label()).clicked() {
+                            let bytes = e.render(doc);
+                            save::save(
+                                e.file_name(&doc.file_name),
+                                bytes,
+                                self.notice.clone(),
+                                ui.ctx().clone(),
+                            );
+                            ui.close();
+                        }
+                    }
+                });
                 ui.label(&doc.file_name);
             } else {
                 ui.label("No file open");
@@ -164,8 +191,28 @@ impl eframe::App for ViewerApp {
         let ctx = ui.ctx().clone();
         self.take_dropped_files(&ctx);
         self.take_pending();
+        if self.document.is_some()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
+        {
+            self.tab = Tab::Search;
+            self.search.focus = true;
+        }
 
         egui::Panel::top("top_bar").show(ui, |ui| self.top_bar(ui));
+
+        let notice = self.notice.lock().ok().and_then(|n| n.clone());
+        if let Some(text) = notice {
+            egui::Panel::bottom("notice").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(text);
+                    if ui.small_button("Dismiss").clicked() {
+                        if let Ok(mut n) = self.notice.lock() {
+                            *n = None;
+                        }
+                    }
+                });
+            });
+        }
 
         if let Some(err) = self.error.clone() {
             egui::Panel::bottom("error").show(ui, |ui| {
@@ -193,12 +240,28 @@ impl eframe::App for ViewerApp {
                         );
                     }
                 }
-                Tab::Xref => {
-                    let jump = xref_view::show(ui, doc, &mut self.xref_filter, &mut self.selection);
+                Tab::Xref | Tab::Alarms => {
+                    let jump = if self.tab == Tab::Xref {
+                        xref_view::show(ui, doc, &mut self.xref_filter, &mut self.selection)
+                    } else {
+                        alarms_view::show(ui, doc, &mut self.alarm_filter, &mut self.selection)
+                    };
                     if let (Some(net), Some(layout)) = (jump, &self.ladder) {
                         self.tab = Tab::Ladder;
                         self.ladder_state.goto = net;
                         self.ladder_state.scroll_to = layout.top_of(net);
+                    }
+                }
+                Tab::Search => {
+                    if let (Some((net, address)), Some(layout)) =
+                        (search::show(ui, doc, &mut self.search), &self.ladder)
+                    {
+                        self.tab = Tab::Ladder;
+                        self.ladder_state.goto = net;
+                        self.ladder_state.scroll_to = layout.top_of(net);
+                        if let Some(a) = address {
+                            self.selection = Some(XrefKey::Address(a));
+                        }
                     }
                 }
                 Tab::Listing => listing_view(ui, doc),

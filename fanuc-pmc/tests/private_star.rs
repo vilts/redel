@@ -118,3 +118,25 @@ fn title_matches_printout_title_page() {
     assert_eq!(rom.program.nets.len(), 564);
     assert_eq!(rom.program.steps(), 3654);
 }
+
+#[test]
+fn alarm_messages_belong_to_their_a_bits() {
+    let rom = fanuc_pmc::rom::load(&require_private!("STAR.ROM")).unwrap();
+    let p = &rom.program;
+    assert_eq!(p.messages.len(), 42);
+    let index = p.symbol_index();
+    for m in &p.messages {
+        assert_eq!(m.address.area.letter(), 'A');
+        // Symbols of alarm bits are "AL" + the alarm number, and every
+        // message starts with that number.
+        let sym = &p.symbols[index[&m.address]];
+        let number = sym.name.strip_prefix("AL").unwrap_or(&sym.name);
+        assert!(
+            m.text.starts_with(number),
+            "{}: {} vs {}",
+            m.address,
+            sym.name,
+            m.text
+        );
+    }
+}

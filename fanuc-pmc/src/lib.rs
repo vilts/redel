@@ -8,7 +8,7 @@
 //! ```
 //!
 //! The parts can also be used one by one: [`container::load`],
-//! [`header::Header::parse`], [`title::decode`], [`symbols::decode`],
+//! [`header::Header::parse`], [`title::decode`], [`symbols::decode`], [`messages::decode`],
 //! [`ladder::decode`].
 
 pub mod address_map;
@@ -16,6 +16,7 @@ pub mod container;
 pub mod header;
 pub mod ladder;
 pub mod le;
+pub mod messages;
 pub mod rom;
 pub mod symbols;
 pub mod title;

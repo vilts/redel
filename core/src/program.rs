@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::{Address, Symbol};
+use crate::{Address, Message, Symbol};
 
 /// A program: descriptive fields, symbols and nets in execution order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -14,6 +14,8 @@ pub struct Program {
     /// Title data and similar labelled fields, in display order.
     pub info: Vec<InfoField>,
     pub symbols: Vec<Symbol>,
+    /// Messages raised by bits, in bit order.
+    pub messages: Vec<Message>,
     pub nets: Vec<Net>,
 }
 

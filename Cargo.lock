@@ -2125,10 +2125,12 @@ dependencies = [
  "egui_extras",
  "env_logger",
  "fanuc-pmc",
+ "js-sys",
  "log",
  "pollster 0.4.0",
  "redel-core",
  "rfd",
+ "test-support",
  "wasm-bindgen-futures",
  "web-sys",
 ]

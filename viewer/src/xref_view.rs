@@ -84,6 +84,29 @@ pub fn uses_panel(
     jump
 }
 
+/// The uses panel on the right of a tab, when something is selected.
+/// Returns the net the user picked, if any.
+pub fn uses_side_panel(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    id: &str,
+    selection: &mut Option<XrefKey>,
+) -> Option<u32> {
+    let key = selection.clone()?;
+    let mut jump = None;
+    let mut close = false;
+    egui::Panel::right(id.to_string())
+        .resizable(true)
+        .default_size(320.0)
+        .show(ui, |ui| {
+            jump = uses_panel(ui, doc, &key, &mut close);
+        });
+    if close {
+        *selection = None;
+    }
+    jump
+}
+
 /// The Cross-reference tab. Returns a net to show in the ladder, if the
 /// user picked one.
 pub fn show(
@@ -92,19 +115,7 @@ pub fn show(
     filter: &mut String,
     selection: &mut Option<XrefKey>,
 ) -> Option<u32> {
-    let mut jump = None;
-    if let Some(key) = selection.clone() {
-        let mut close = false;
-        egui::Panel::right("xref_uses")
-            .resizable(true)
-            .default_size(320.0)
-            .show(ui, |ui| {
-                jump = uses_panel(ui, doc, &key, &mut close);
-            });
-        if close {
-            *selection = None;
-        }
-    }
+    let jump = uses_side_panel(ui, doc, "xref_uses", selection);
 
     ui.horizontal(|ui| {
         ui.label("Filter:");

@@ -4,7 +4,7 @@ use redel_core::{InfoField, Program};
 
 use crate::container::{self, ContainerKind};
 use crate::header::Header;
-use crate::{Error, ladder, symbols, title};
+use crate::{Error, ladder, messages, symbols, title};
 
 /// A decoded ROM file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +38,7 @@ pub fn load(raw: &[u8]) -> Result<Rom, Error> {
     let mut program = ladder::decode(data, &header)?;
     program.info = info;
     program.symbols = symbols::decode(data, &header)?;
+    program.messages = messages::decode(data, &header)?;
 
     Ok(Rom {
         container: image.kind,

@@ -11,3 +11,11 @@ pub struct Symbol {
     /// Free-text comment; empty if there is none.
     pub comment: String,
 }
+
+/// A message (e.g. an alarm text) shown when a bit is set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    /// The bit that raises the message.
+    pub address: Address,
+    pub text: String,
+}

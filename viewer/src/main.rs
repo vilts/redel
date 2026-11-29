@@ -1,8 +1,13 @@
 //! Viewer entry points: native window, or a canvas in the browser (Trunk).
 
+mod alarms_view;
 mod app;
 mod document;
+mod export;
 mod ladder_view;
+mod pdf;
+mod save;
+mod search;
 mod xref_view;
 
 /// Native: `redel [file] [--net N]` opens the file at start, optionally

@@ -21,7 +21,7 @@ STAR.ROM is a 128 KB PMC-RB2 EPROM image wrapped in 80-byte text-card records. E
 | Record framing and unwrap | Solved | High |
 | Section map | Solved | High |
 | Title data | Solved, field offsets measured | High |
-| Alarm messages | Solved: index table plus reversed text block | High |
+| Alarm messages | Solved: index, reversed text, slot k = A(k/8).(k%8) verified on all 42 | High |
 | Symbol table | Solved; all 1 168 entries decode to the printout's address, name and comment | High |
 | Comment text | Solved: reversed block, per-symbol start offsets | High |
 | Basic ladder instructions | Solved: 12 opcodes incl. AND.STK/OR.STK; all 564 nets match the printout | High |
@@ -187,11 +187,12 @@ Seen on the way: TMR (SUB 3) has one parameter word, the timer number. `SUB 3, 0
 
 ## Alarm messages
 
-1. Take 0x0BBE–0x0FFF (1 090 bytes) and reverse it.
-2. Index at 0x0600: 200 × u16 offsets (0, 19, 47, 68, 94 … 1 090).
-3. Message *k* = reversed text from offset[k] to offset[k+1]; equal offsets = no message.
+1. Take the message text block (header 0x24/0x28; here 0x0BBE–0x0FFF, 1 090 bytes) and reverse it.
+2. Index at the header's message-index pointer (0x0600): 200 × u16 start offsets (0, 19, 47, 68, 94 …). Unused slots at the end repeat the block length.
+3. Message *k* = reversed text from offset[k] to offset[k+1], the last one to the end of the block; equal offsets = no message.
+4. **Slot k belongs to bit A(k/8).(k%8)** (A0.0–A24.7). **Verified:** 42 messages; each starts with the alarm number in the symbol of its A bit (A0.0 = AL1000 = `1000 EMERGENCY STOP`, A14.4 = AL1144). The other 23 A symbols have no message text. Private test `alarm_messages_belong_to_their_a_bits`.
 
-Messages start with the 4-digit alarm number (1000–1144, 2000–2085 seen), e.g. `1000 EMERGENCY STOP`. Assumption to verify: slot k = bit A(k/8).(k%8).
+Messages start with the 4-digit alarm number (1000–1144, 2000–2085 seen). The printout has no message section, so the texts themselves are checked only against the symbol names. The DISPB instruction (SUB 41) in net 16 has the parameter 200, the same as the slot count.
 
 ## Ladder code
 
