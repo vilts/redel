@@ -221,23 +221,28 @@ pub fn show(
         .body(|body| {
             body.rows(row_height, state.hits.len(), |mut row| {
                 let hit = &state.hits[row.index()];
+                // Labels are selectable and take the click themselves, so
+                // a click on the text counts for the row too.
+                let mut clicked = false;
                 row.col(|ui| {
-                    ui.label(match hit.kind {
-                        HitKind::Symbol => "symbol",
-                        HitKind::Message => "alarm",
-                        HitKind::Instruction => "instruction",
-                    });
+                    clicked |= ui
+                        .label(match hit.kind {
+                            HitKind::Symbol => "symbol",
+                            HitKind::Message => "alarm",
+                            HitKind::Instruction => "instruction",
+                        })
+                        .clicked();
                 });
                 row.col(|ui| {
-                    ui.monospace(&hit.location);
+                    clicked |= ui.monospace(&hit.location).clicked();
                 });
                 row.col(|ui| {
-                    ui.monospace(&hit.text);
+                    clicked |= ui.monospace(&hit.text).clicked();
                 });
                 let resp = row.response();
                 if hit.net.is_none() {
                     resp.on_hover_text("Not used in the ladder");
-                } else if resp.clicked() {
+                } else if clicked || resp.clicked() {
                     picked = hit.net.map(|n| (n, hit.address));
                 }
             });

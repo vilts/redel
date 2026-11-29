@@ -5,6 +5,7 @@ mod app;
 mod document;
 mod export;
 mod ladder_view;
+mod minimap;
 mod pdf;
 mod save;
 mod search;

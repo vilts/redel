@@ -4,20 +4,20 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
 };
 use fanuc_pmc::ladder::{format_param, numbered_resource};
-use redel_core::layout::{CellKind, Diagram};
-use redel_core::{Address, FunctionCall, Param, Rung, XrefKey};
+use redel_core::layout::{CellKind, Diagram, FUNCTION_LINES_PER_ROW};
+use redel_core::{Address, FunctionCall, Param, Rung, Use, UseKind, XrefKey};
 
 use crate::document::Document;
-use crate::xref_view;
+use crate::{minimap, xref_view};
 
 /// Grid cell size in points.
-const CELL: Vec2 = vec2(84.0, 48.0);
+pub(crate) const CELL: Vec2 = vec2(84.0, 48.0);
 /// Space left of the left rail, for the net number and step.
-const MARGIN: f32 = 78.0;
+pub(crate) const MARGIN: f32 = 78.0;
 /// Space above the first net.
-const TOP: f32 = 8.0;
+pub(crate) const TOP: f32 = 8.0;
 /// Space below each net.
-const GAP: f32 = 12.0;
+pub(crate) const GAP: f32 = 12.0;
 /// Room right of the right rail for coil comments.
 const COMMENT_WIDTH: f32 = 280.0;
 /// Contact and coil half-width.
@@ -100,6 +100,16 @@ impl LadderLayout {
             .min(self.nets.len().saturating_sub(1))
     }
 
+    /// Net `number`'s drawing.
+    pub fn net(&self, number: u32) -> Option<&NetDrawing> {
+        self.nets.iter().find(|n| n.number == number)
+    }
+
+    /// Index of the net at content height `y` (clamped to the ladder).
+    pub fn net_at_height(&self, y: f32) -> Option<&NetDrawing> {
+        self.nets.get(self.net_at(y))
+    }
+
     /// Content height where net `number` starts.
     pub fn top_of(&self, number: u32) -> Option<f32> {
         self.nets.iter().find(|n| n.number == number).map(|n| n.top)
@@ -112,6 +122,40 @@ pub struct LadderState {
     pub goto: u32,
     pub scroll_to: Option<f32>,
     pub find: Find,
+    /// Current scroll position, kept for the back/forward history.
+    pub offset: f32,
+    /// Height of the visible part of the ladder, for the minimap.
+    pub view_height: f32,
+    /// The minimap's picture of the ladder, made once per size and theme.
+    pub minimap: Option<minimap::Cache>,
+    /// Net of the use the pointer is over in the uses panel, this frame.
+    pub hovered_use: Option<Use>,
+    /// Set when a jump to a net was asked for this frame.
+    pub jumped: bool,
+}
+
+impl LadderState {
+    /// Show net `number` a third of the way down the view, so what leads
+    /// up to it stays in sight (a navigation step for the history).
+    pub fn jump(&mut self, layout: &LadderLayout, number: u32) {
+        self.jump_within(layout, number, 0.0);
+    }
+
+    /// Show use `u` of `key` with its own row a third of the way down the
+    /// view, which matters in tall nets.
+    pub fn jump_to_use(&mut self, doc: &Document, layout: &LadderLayout, key: &XrefKey, u: &Use) {
+        let y = use_row(doc, layout, key, u).map_or(0.0, |row| (f32::from(row) + 0.5) * CELL.y);
+        self.jump_within(layout, u.net, y);
+    }
+
+    /// Put height `y` within net `number` a third of the way down the view.
+    fn jump_within(&mut self, layout: &LadderLayout, number: u32, y: f32) {
+        self.goto = number;
+        self.scroll_to = layout
+            .top_of(number)
+            .map(|top| (top + y - self.view_height / 3.0).max(0.0));
+        self.jumped = true;
+    }
 }
 
 /// The ladder tab's find bar: highlights matching elements and steps
@@ -130,6 +174,11 @@ pub struct Find {
 }
 
 impl Find {
+    /// Nets with a match, in order.
+    pub fn hits(&self) -> &[u32] {
+        &self.hits
+    }
+
     fn update(&mut self, doc: &Document, layout: &LadderLayout) {
         let needle = self.query.trim().to_uppercase();
         if needle == self.needle {
@@ -164,6 +213,38 @@ impl Find {
         self.current = Some(i);
         Some(self.hits[i])
     }
+}
+
+/// Grid row of use `u` of `key` in its net's diagram: the contact's or
+/// coil's row, or the function box line of a parameter. Uses are matched
+/// to cells by address and kind; repeats within a net in step order.
+pub fn use_row(doc: &Document, layout: &LadderLayout, key: &XrefKey, u: &Use) -> Option<u16> {
+    let d = layout.net(u.net)?.diagram.as_ref().ok()?;
+    if let UseKind::Function { index, .. } = &u.kind {
+        let f = d.function.as_ref()?;
+        let line = index.map_or(0, |i| i + 1);
+        return Some(f.row + (line / FUNCTION_LINES_PER_ROW) as u16);
+    }
+    let XrefKey::Address(address) = key else {
+        return None;
+    };
+    let coil = u.kind == UseKind::Coil;
+    let same_kind = |k: &UseKind| (*k == UseKind::Coil) == coil;
+    let earlier = doc
+        .xref
+        .uses(key)
+        .iter()
+        .filter(|o| o.net == u.net && o.step < u.step && same_kind(&o.kind))
+        .count();
+    d.cells
+        .iter()
+        .filter(|c| match c.kind {
+            CellKind::Coil(b) => coil && b.address == *address,
+            CellKind::Contact(b) => !coil && b.address == *address,
+            CellKind::Wire => false,
+        })
+        .nth(earlier)
+        .map(|c| c.row)
 }
 
 /// Whether bit `a` matches: its address, symbol name or comment.
@@ -270,12 +351,11 @@ pub fn show(
         let resp = ui.add(egui::DragValue::new(&mut state.goto).range(1..=net_count.max(1)));
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui.button("Go").clicked() || enter {
-            state.scroll_to = layout.top_of(state.goto);
+            state.jump(layout, state.goto);
         }
         ui.separator();
         if let Some(net) = find_bar(ui, doc, layout, &mut state.find) {
-            state.goto = net;
-            state.scroll_to = layout.top_of(net);
+            state.jump(layout, net);
         }
         ui.separator();
         ui.weak(format!(
@@ -284,21 +364,34 @@ pub fn show(
     });
     ui.separator();
 
+    // Set again by the uses panel below while the pointer is over a use.
+    state.hovered_use = None;
     if let Some(key) = selection.clone() {
         let mut close = false;
         egui::Panel::right("ladder_uses")
             .resizable(true)
             .default_size(320.0)
             .show(ui, |ui| {
-                if let Some(net) = xref_view::uses_panel(ui, doc, &key, &mut close) {
-                    state.goto = net;
-                    state.scroll_to = layout.top_of(net);
+                if let Some(u) =
+                    xref_view::uses_panel(ui, doc, &key, &mut close, &mut state.hovered_use)
+                {
+                    state.jump_to_use(doc, layout, &key, &u);
                 }
             });
         if close {
             *selection = None;
         }
     }
+
+    // Updates the find hits first so the minimap shows the current ones.
+    state.find.update(doc, layout);
+    egui::Panel::right("ladder_minimap")
+        .resizable(false)
+        .exact_size(minimap::WIDTH)
+        .frame(egui::Frame::NONE)
+        .show(ui, |ui| {
+            minimap::show(ui, doc, layout, state, selection.as_ref())
+        });
 
     let mut area = egui::ScrollArea::both()
         .id_salt("ladder")
@@ -307,6 +400,8 @@ pub fn show(
         area = area.vertical_scroll_offset(y);
     }
     area.show_viewport(ui, |ui, viewport| {
+        state.offset = viewport.min.y;
+        state.view_height = viewport.height();
         let (rect, response) = ui.allocate_exact_size(layout.size, Sense::click());
         let origin = rect.min;
         let painter = ui.painter_at(rect);
@@ -329,6 +424,8 @@ pub fn show(
             selected: selection.as_ref(),
             find: &state.find.needle,
             current: state.find.current.map(|i| state.find.hits[i]),
+            hovered_net: state.hovered_use.as_ref().map(|u| u.net),
+            rail_width: layout.rail_width,
         };
         for net in &layout.nets[first..] {
             if net.top > viewport.max.y {
@@ -360,6 +457,9 @@ struct Paint<'a> {
     find: &'a str,
     /// Net the find bar last stepped to.
     current: Option<u32>,
+    /// Net of the use the pointer is over in the uses panel.
+    hovered_net: Option<u32>,
+    rail_width: f32,
 }
 
 impl Paint<'_> {
@@ -376,6 +476,8 @@ struct Style {
     hover: Color32,
     selected: Color32,
     found: Color32,
+    hovered_rung: Color32,
+    hovered_rung_border: Stroke,
     small: FontId,
     heading: FontId,
 }
@@ -392,6 +494,8 @@ impl Style {
             hover: v.selection.bg_fill.gamma_multiply(0.35),
             selected: v.selection.bg_fill,
             found: Color32::from_rgba_unmultiplied(250, 190, 0, 90),
+            hovered_rung: text.gamma_multiply(0.06),
+            hovered_rung_border: Stroke::new(1.0, text.gamma_multiply(0.35)),
             small: FontId::monospace(11.0),
             heading: FontId::proportional(13.0),
         }
@@ -401,6 +505,16 @@ impl Style {
 /// Paint one net; returns the cross-reference key under the pointer, if any.
 fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey> {
     let (p, s, doc, pointer) = (c.p, c.s, c.doc, c.pointer);
+    if c.hovered_net == Some(net.number) {
+        // The use the pointer is over in the uses panel: frame the rung,
+        // label and rails included, reaching halfway into the gaps.
+        let r = Rect::from_min_max(
+            top_left + vec2(2.0, 1.0 - GAP / 2.0),
+            top_left + vec2(MARGIN + c.rail_width + 8.0, net.height - GAP / 2.0 - 1.0),
+        );
+        p.rect_filled(r, 4.0, s.hovered_rung);
+        p.rect_stroke(r, 4.0, s.hovered_rung_border, StrokeKind::Inside);
+    }
     // Net number and first step left of the rail, beside the first row.
     let label_y = top_left.y + CELL.y / 2.0;
     if c.current == Some(net.number) {
@@ -586,6 +700,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn jumping_to_a_use_puts_its_row_a_third_down() {
+        let Some(bytes) = test_support::read_private("STAR.ROM") else {
+            return;
+        };
+        let doc = Document::load("STAR.ROM".into(), &bytes).unwrap();
+        let layout = LadderLayout::new(&doc);
+        let mut state = LadderState {
+            view_height: 900.0,
+            ..LadderState::default()
+        };
+        // M83S (R530.3) deep inside the tall net 436.
+        let key = XrefKey::Address("R530.3".parse().unwrap());
+        let u = doc.xref.uses(&key).iter().find(|u| u.net == 436).unwrap();
+        let row = use_row(&doc, &layout, &key, u).unwrap();
+        assert!(row > 10, "row {row}");
+        state.jump_to_use(&doc, &layout, &key, u);
+        let top = layout.top_of(436).unwrap();
+        let expected = top + (f32::from(row) + 0.5) * CELL.y - 300.0;
+        assert_eq!(state.scroll_to, Some(expected));
+        assert!(state.jumped && state.goto == 436);
+    }
+
+    #[test]
     fn find_steps_through_matching_nets() {
         let Some(bytes) = test_support::read_private("STAR.ROM") else {
             return;
@@ -621,6 +758,40 @@ mod tests {
         find.query = "sub36".into();
         find.update(&doc, &layout);
         assert!(find.hits.contains(&8) && find.hits.contains(&11));
+
+        // Uses point at their own row: R0.0 is the coil on row 0 and the
+        // self-holding contact on row 1 of net 1; net 2's second coil,
+        // G1008.4, is on row 1.
+        let r0 = XrefKey::Address("R0.0".parse().unwrap());
+        let rows: Vec<(u32, Option<u16>)> = doc
+            .xref
+            .uses(&r0)
+            .iter()
+            .filter(|u| u.net == 1)
+            .map(|u| (u.step, use_row(&doc, &layout, &r0, u)))
+            .collect();
+        assert_eq!(rows, [(3, Some(1)), (4, Some(0))]);
+        let g = XrefKey::Address("G1008.4".parse().unwrap());
+        let u = doc.xref.uses(&g).iter().find(|u| u.net == 2).unwrap();
+        assert_eq!(use_row(&doc, &layout, &g, u), Some(1));
+        // A function parameter: D100 is ADDB's 2nd parameter in net 8, on
+        // the box's second line pair (header + 1st parameter = row 0).
+        let d100 = XrefKey::Address("D100".parse().unwrap());
+        let u = doc.xref.uses(&d100).iter().find(|u| u.net == 8).unwrap();
+        assert_eq!(use_row(&doc, &layout, &d100, u), Some(1));
+
+        // Every use in the program, of every address and resource, finds
+        // its contact, coil or function box line.
+        for (key, uses) in &doc.xref.entries {
+            for u in uses {
+                assert!(
+                    use_row(&doc, &layout, key, u).is_some(),
+                    "{key:?} net {} step {}",
+                    u.net,
+                    u.step
+                );
+            }
+        }
 
         find.query = "  ".into();
         find.update(&doc, &layout);

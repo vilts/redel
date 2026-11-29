@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Sense};
 use egui_extras::{Column, TableBuilder};
-use redel_core::XrefKey;
+use redel_core::{Use, XrefKey};
 
 use crate::document::Document;
 use crate::xref_view;
@@ -13,7 +13,7 @@ pub fn show(
     doc: &Document,
     filter: &mut String,
     selection: &mut Option<XrefKey>,
-) -> Option<u32> {
+) -> Option<Use> {
     let jump = xref_view::uses_side_panel(ui, doc, "alarm_uses", selection);
 
     ui.horizontal(|ui| {
@@ -71,21 +71,26 @@ pub fn show(
                 let m = messages[row.index()];
                 let key = XrefKey::Address(m.address);
                 row.set_selected(selection.as_ref() == Some(&key));
+                // Labels are selectable and take the click themselves, so
+                // a click on the text counts for the row too.
+                let mut clicked = false;
                 row.col(|ui| {
-                    ui.monospace(m.address.to_string());
+                    clicked |= ui.monospace(m.address.to_string()).clicked();
                 });
                 row.col(|ui| {
                     if let Some(s) = doc.symbol(m.address) {
-                        ui.monospace(&s.name);
+                        clicked |= ui.monospace(&s.name).clicked();
                     }
                 });
                 row.col(|ui| {
-                    ui.monospace(doc.xref.uses(&key).len().to_string());
+                    clicked |= ui
+                        .monospace(doc.xref.uses(&key).len().to_string())
+                        .clicked();
                 });
                 row.col(|ui| {
-                    ui.monospace(&m.text);
+                    clicked |= ui.monospace(&m.text).clicked();
                 });
-                if row.response().clicked() {
+                if clicked || row.response().clicked() {
                     *selection = Some(key);
                 }
             });

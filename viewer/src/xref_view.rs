@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Sense};
 use egui_extras::{Column, TableBuilder};
-use redel_core::{UseKind, XrefKey};
+use redel_core::{Use, UseKind, XrefKey};
 
 use crate::document::Document;
 
@@ -54,7 +54,8 @@ pub fn uses_panel(
     doc: &Document,
     key: &XrefKey,
     close: &mut bool,
-) -> Option<u32> {
+    hovered: &mut Option<Use>,
+) -> Option<Use> {
     let mut jump = None;
     ui.horizontal(|ui| {
         ui.heading("Uses");
@@ -72,12 +73,14 @@ pub fn uses_panel(
         .show(ui, |ui| {
             for u in doc.xref.uses(key) {
                 let label = format!("N{:05}  step {:<5} {}", u.net, u.step, kind_text(&u.kind));
-                if ui
+                let resp = ui
                     .selectable_label(false, egui::RichText::new(label).monospace())
-                    .on_hover_text("Show this net in the ladder")
-                    .clicked()
-                {
-                    jump = Some(u.net);
+                    .on_hover_text("Show this net in the ladder");
+                if resp.hovered() {
+                    *hovered = Some(u.clone());
+                }
+                if resp.clicked() {
+                    jump = Some(u.clone());
                 }
             }
         });
@@ -91,7 +94,7 @@ pub fn uses_side_panel(
     doc: &Document,
     id: &str,
     selection: &mut Option<XrefKey>,
-) -> Option<u32> {
+) -> Option<Use> {
     let key = selection.clone()?;
     let mut jump = None;
     let mut close = false;
@@ -99,7 +102,7 @@ pub fn uses_side_panel(
         .resizable(true)
         .default_size(320.0)
         .show(ui, |ui| {
-            jump = uses_panel(ui, doc, &key, &mut close);
+            jump = uses_panel(ui, doc, &key, &mut close, &mut None);
         });
     if close {
         *selection = None;
@@ -114,7 +117,7 @@ pub fn show(
     doc: &Document,
     filter: &mut String,
     selection: &mut Option<XrefKey>,
-) -> Option<u32> {
+) -> Option<Use> {
     let jump = uses_side_panel(ui, doc, "xref_uses", selection);
 
     ui.horizontal(|ui| {
@@ -179,23 +182,26 @@ pub fn show(
                     XrefKey::Address(a) => doc.symbol(*a),
                     XrefKey::Numbered { .. } => None,
                 };
+                // Labels are selectable and take the click themselves, so
+                // a click on the text counts for the row too.
+                let mut clicked = false;
                 row.col(|ui| {
-                    ui.monospace(key_text(key));
+                    clicked |= ui.monospace(key_text(key)).clicked();
                 });
                 row.col(|ui| {
                     if let Some(s) = symbol {
-                        ui.monospace(&s.name);
+                        clicked |= ui.monospace(&s.name).clicked();
                     }
                 });
                 row.col(|ui| {
-                    ui.monospace(count.to_string());
+                    clicked |= ui.monospace(count.to_string()).clicked();
                 });
                 row.col(|ui| {
                     if let Some(s) = symbol {
-                        ui.label(&s.comment);
+                        clicked |= ui.label(&s.comment).clicked();
                     }
                 });
-                if row.response().clicked() {
+                if clicked || row.response().clicked() {
                     *selection = Some(key.clone());
                 }
             });

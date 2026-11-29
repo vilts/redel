@@ -26,6 +26,17 @@ enum Tab {
     Search,
 }
 
+/// Where the user is, for back/forward.
+#[derive(Debug, Clone, PartialEq)]
+struct Place {
+    tab: Tab,
+    ladder_offset: f32,
+    selection: Option<XrefKey>,
+}
+
+/// How many places the back history keeps.
+const HISTORY: usize = 100;
+
 /// Top-level viewer state.
 pub struct ViewerApp {
     document: Option<Document>,
@@ -38,12 +49,19 @@ pub struct ViewerApp {
     alarm_filter: String,
     search: SearchState,
     selection: Option<XrefKey>,
+    /// Places to go back to (last is the most recent) and forward to.
+    back: Vec<Place>,
+    forward: Vec<Place>,
     notice: Notice,
     pending: Pending,
 }
 
 impl ViewerApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        Self::empty()
+    }
+
+    fn empty() -> Self {
         Self {
             document: None,
             ladder: None,
@@ -55,6 +73,8 @@ impl ViewerApp {
             alarm_filter: String::new(),
             search: SearchState::default(),
             selection: None,
+            back: Vec::new(),
+            forward: Vec::new(),
             notice: Notice::default(),
             pending: Arc::default(),
         }
@@ -68,8 +88,8 @@ impl ViewerApp {
             Err(e) => self.error = Some(format!("Cannot read {name}: {e}")),
         }
         if let (Some(n), Some(layout)) = (net, &self.ladder) {
-            self.ladder_state.goto = n;
-            self.ladder_state.scroll_to = layout.top_of(n);
+            self.ladder_state.jump(layout, n);
+            self.ladder_state.jumped = false;
         }
     }
 
@@ -79,6 +99,8 @@ impl ViewerApp {
                 self.ladder = Some(LadderLayout::new(&doc));
                 self.ladder_state = LadderState::default();
                 self.selection = None;
+                self.back.clear();
+                self.forward.clear();
                 self.document = Some(doc);
                 self.error = None;
             }
@@ -146,12 +168,91 @@ impl ViewerApp {
         }
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
+    fn place(&self) -> Place {
+        Place {
+            tab: self.tab,
+            ladder_offset: self.ladder_state.offset,
+            selection: self.selection.clone(),
+        }
+    }
+
+    /// Go one step back (or forward) in the history.
+    fn go(&mut self, back: bool) {
+        let here = self.place();
+        let (from, to) = if back {
+            (&mut self.back, &mut self.forward)
+        } else {
+            (&mut self.forward, &mut self.back)
+        };
+        let Some(place) = from.pop() else { return };
+        to.push(here);
+        self.tab = place.tab;
+        self.selection = place.selection;
+        if place.tab == Tab::Ladder {
+            self.ladder_state.scroll_to = Some(place.ladder_offset);
+        }
+    }
+
+    /// After a frame: a tab change or a jump in the ladder is a new place,
+    /// so remember `before`, where we came from. `moved` = the frame went
+    /// back or forward, which is not recorded.
+    fn record(&mut self, before: Place, moved: bool) {
+        let jumped = std::mem::take(&mut self.ladder_state.jumped);
+        if !moved && (jumped || self.tab != before.tab) {
+            self.back.push(before);
+            if self.back.len() > HISTORY {
+                self.back.remove(0);
+            }
+            self.forward.clear();
+        }
+    }
+
+    /// Back/forward asked for by keyboard (Alt+Left/Right, browser keys)
+    /// or the mouse's side buttons: Some(true) = back.
+    fn history_input(ctx: &egui::Context) -> Option<bool> {
+        let typing = ctx.memory(|m| m.focused().is_some());
+        ctx.input_mut(|i| {
+            let back = i.pointer.button_pressed(egui::PointerButton::Extra1)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack)
+                || (!typing && i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft));
+            let forward = i.pointer.button_pressed(egui::PointerButton::Extra2)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserForward)
+                || (!typing && i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowRight));
+            if back {
+                Some(true)
+            } else if forward {
+                Some(false)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The top bar; returns a back/forward button press (Some(true) = back).
+    fn top_bar(&mut self, ui: &mut egui::Ui) -> Option<bool> {
+        let mut nav = None;
         ui.horizontal(|ui| {
             if ui.button("Open…").clicked() {
                 self.pick_file(ui.ctx());
             }
             ui.separator();
+            if self.document.is_some() {
+                if ui
+                    .add_enabled(!self.back.is_empty(), egui::Button::new("Back"))
+                    .on_hover_text("Back to where you came from (Alt+Left, mouse back button)")
+                    .clicked()
+                {
+                    nav = Some(true);
+                }
+                if ui
+                    .add_enabled(!self.forward.is_empty(), egui::Button::new("Forward"))
+                    .on_hover_text("Forward again (Alt+Right, mouse forward button)")
+                    .clicked()
+                {
+                    nav = Some(false);
+                }
+                ui.separator();
+            }
             if let Some(doc) = &self.document {
                 ui.selectable_value(&mut self.tab, Tab::Info, "Info");
                 ui.selectable_value(&mut self.tab, Tab::Ladder, "Ladder");
@@ -183,6 +284,7 @@ impl ViewerApp {
                 theme_menu(ui);
             });
         });
+        nav
     }
 }
 
@@ -191,6 +293,17 @@ impl eframe::App for ViewerApp {
         let ctx = ui.ctx().clone();
         self.take_dropped_files(&ctx);
         self.take_pending();
+
+        // History: where we are before this frame's clicks; moving back or
+        // forward is not itself recorded.
+        let before = self.place();
+        let mut moved = false;
+        if self.document.is_some() {
+            if let Some(back) = Self::history_input(&ctx) {
+                self.go(back);
+                moved = true;
+            }
+        }
         if self.document.is_some()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
         {
@@ -204,7 +317,13 @@ impl eframe::App for ViewerApp {
             }
         }
 
-        egui::Panel::top("top_bar").show(ui, |ui| self.top_bar(ui));
+        let nav = egui::Panel::top("top_bar")
+            .show(ui, |ui| self.top_bar(ui))
+            .inner;
+        if let Some(back) = nav {
+            self.go(back);
+            moved = true;
+        }
 
         let notice = self.notice.lock().ok().and_then(|n| n.clone());
         if let Some(text) = notice {
@@ -252,10 +371,11 @@ impl eframe::App for ViewerApp {
                     } else {
                         alarms_view::show(ui, doc, &mut self.alarm_filter, &mut self.selection)
                     };
-                    if let (Some(net), Some(layout)) = (jump, &self.ladder) {
+                    if let (Some(u), Some(layout), Some(key)) =
+                        (jump, &self.ladder, self.selection.as_ref())
+                    {
                         self.tab = Tab::Ladder;
-                        self.ladder_state.goto = net;
-                        self.ladder_state.scroll_to = layout.top_of(net);
+                        self.ladder_state.jump_to_use(doc, layout, key, &u);
                     }
                 }
                 Tab::Search => {
@@ -263,8 +383,7 @@ impl eframe::App for ViewerApp {
                         (search::show(ui, doc, &mut self.search), &self.ladder)
                     {
                         self.tab = Tab::Ladder;
-                        self.ladder_state.goto = net;
-                        self.ladder_state.scroll_to = layout.top_of(net);
+                        self.ladder_state.jump(layout, net);
                         if let Some(a) = address {
                             self.selection = Some(XrefKey::Address(a));
                         }
@@ -274,6 +393,8 @@ impl eframe::App for ViewerApp {
                 Tab::Symbols => symbols_view(ui, doc, &mut self.symbol_filter),
             },
         });
+
+        self.record(before, moved);
     }
 }
 
@@ -496,4 +617,56 @@ fn symbols_view(ui: &mut egui::Ui, doc: &Document, filter: &mut String) {
                 });
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn back_returns_to_the_alarm_and_forward_to_the_net() {
+        let Some(bytes) = test_support::read_private("STAR.ROM") else {
+            return;
+        };
+        let mut app = ViewerApp::empty();
+        app.open("STAR.ROM".into(), &bytes);
+        let a0 = XrefKey::Address("A0.0".parse().unwrap());
+
+        // Ladder → Alarms tab (a tab change), select A0.0 (not a place).
+        let before = app.place();
+        app.tab = Tab::Alarms;
+        app.record(before, false);
+        app.selection = Some(a0.clone());
+
+        // A use in the side panel jumps to net 446 in the ladder.
+        let before = app.place();
+        app.tab = Tab::Ladder;
+        app.ladder_state.jump(app.ladder.as_ref().unwrap(), 446);
+        app.record(before, false);
+        app.ladder_state.offset = 12_345.0; // where the jump scrolled to
+        assert_eq!(app.back.len(), 2);
+
+        // Back: the Alarms tab with A0.0 still selected.
+        app.go(true);
+        assert_eq!(app.tab, Tab::Alarms);
+        assert_eq!(app.selection, Some(a0));
+        // Forward: the ladder at the same scroll position.
+        app.go(false);
+        assert_eq!(app.tab, Tab::Ladder);
+        assert_eq!(app.ladder_state.scroll_to, Some(12_345.0));
+
+        // Back twice reaches the start; more back does nothing.
+        app.go(true);
+        app.go(true);
+        assert_eq!(app.tab, Tab::Ladder);
+        assert!(app.back.is_empty());
+        app.go(true);
+        assert_eq!(app.forward.len(), 2);
+
+        // A new jump clears the forward history.
+        let before = app.place();
+        app.ladder_state.jump(app.ladder.as_ref().unwrap(), 8);
+        app.record(before, false);
+        assert!(app.forward.is_empty() && app.back.len() == 1);
+    }
 }
