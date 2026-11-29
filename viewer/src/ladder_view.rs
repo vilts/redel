@@ -1,6 +1,8 @@
 //! Graphical ladder: each net painted from its grid layout.
 
-use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
+};
 use fanuc_pmc::ladder::{format_param, numbered_resource};
 use redel_core::layout::{CellKind, Diagram, FUNCTION_LINES_PER_ROW};
 use redel_core::{Address, FunctionCall, Param, Rung, Use, UseKind, XrefKey};
@@ -21,6 +23,8 @@ pub(crate) const GAP: f32 = 16.0;
 const COMMENT_WIDTH: f32 = 280.0;
 /// Distance of a symbol's name and address from the middle of its row.
 const LABEL_OFFSET: f32 = 11.0;
+/// Starting width of the uses panel.
+const USES_WIDTH: f32 = 320.0;
 /// Contact and coil half-width.
 const SYMBOL_HALF: f32 = 7.0;
 
@@ -161,6 +165,8 @@ pub struct LadderState {
     pub hovered_use: Option<xref_view::KeyedUse>,
     /// Set when a jump to a net was asked for this frame.
     pub jumped: bool,
+    /// Width of the uses panel last frame; 0 before the first.
+    uses_width: f32,
 }
 
 impl LadderState {
@@ -396,27 +402,60 @@ pub fn show(
     });
     ui.separator();
 
-    // Set again by the uses panel below while the pointer is over a use.
+    // Updates the find hits first so the minimap shows the current ones.
+    state.find.update(doc, layout);
+    // In a view wider than the ladder, the sheet, the minimap and the uses
+    // panel stay together in the middle: the free room goes half right of
+    // the uses panel, half left of the sheet. The uses panel's width is
+    // last frame's, as it is resizable.
+    let uses_width = if state.uses_width > 0.0 {
+        state.uses_width
+    } else {
+        USES_WIDTH
+    };
+    let pad = ((ui.available_width() - uses_width - minimap::WIDTH - layout.size.x) / 2.0)
+        .floor()
+        .max(0.0);
+    if pad > 0.0 {
+        let fill = Palette::of(ui).map_or(Color32::TRANSPARENT, |p| p.bg);
+        egui::Panel::right("ladder_pad")
+            .resizable(false)
+            .exact_size(pad)
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE.fill(fill))
+            .show(ui, |_| {});
+    }
+
+    // Always there, empty with nothing selected, so the ladder does not
+    // move when the selection comes and goes. Set again by the panel while
+    // the pointer is over a use.
     state.hovered_use = None;
-    if let Some(key) = selection.clone() {
-        let mut close = false;
-        egui::Panel::right("ladder_uses")
-            .resizable(true)
-            .default_size(320.0)
-            .show(ui, |ui| {
+    let mut close = false;
+    let panel = egui::Panel::right("ladder_uses")
+        .resizable(true)
+        .default_size(USES_WIDTH)
+        .show(ui, |ui| match selection.clone() {
+            Some(key) => {
                 if let Some((k, u)) =
                     xref_view::uses_panel(ui, doc, &key, &mut close, &mut state.hovered_use)
                 {
                     state.jump_to_use(doc, layout, &k, &u);
                 }
-            });
-        if close {
-            *selection = None;
-        }
+            }
+            None => {
+                ui.add_space(8.0);
+                ui.weak("Click a contact, coil or function parameter to see where it is used.");
+            }
+        });
+    let width = panel.response.rect.width();
+    if (width - state.uses_width).abs() > 0.5 {
+        state.uses_width = width;
+        ui.ctx().request_repaint();
+    }
+    if close {
+        *selection = None;
     }
 
-    // Updates the find hits first so the minimap shows the current ones.
-    state.find.update(doc, layout);
     egui::Panel::right("ladder_minimap")
         .resizable(false)
         .exact_size(minimap::WIDTH)
@@ -434,8 +473,10 @@ pub fn show(
     area.show_viewport(ui, |ui, viewport| {
         state.offset = viewport.min.y;
         state.view_height = viewport.height();
-        let (rect, response) = ui.allocate_exact_size(layout.size, Sense::click());
-        let origin = rect.min;
+        // Against the minimap when the view is wider than the ladder.
+        let width = layout.size.x.max(ui.available_width());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, layout.size.y), Sense::click());
+        let origin = rect.min + vec2(width - layout.size.x, 0.0);
         let painter = ui.painter_at(rect);
         let style = Style::new(ui);
         if let Some(pal) = &style.modern {
