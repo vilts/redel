@@ -143,6 +143,37 @@ impl Diagram {
         d
     }
 
+    /// Move the right rail out to `cols` (no-op if already that wide):
+    /// coils shift to the new last column and row 0 is wired up to them,
+    /// so diagrams of different widths share one right rail.
+    pub fn widen(&mut self, cols: u16) {
+        if cols <= self.cols {
+            return;
+        }
+        let old = self.cols;
+        let has_coils = self
+            .cells
+            .iter()
+            .any(|c| matches!(c.kind, CellKind::Coil(_)));
+        if has_coils {
+            let (from, to) = (old - 1, cols - 1);
+            for cell in &mut self.cells {
+                if matches!(cell.kind, CellKind::Coil(_)) {
+                    cell.col = to;
+                }
+            }
+            for link in &mut self.links {
+                if link.col == from {
+                    link.col = to;
+                }
+            }
+            self.wire(from, to, 0);
+        } else {
+            self.wire(old, cols, 0);
+        }
+        self.cols = cols;
+    }
+
     fn wire(&mut self, from: u16, to: u16, row: u16) {
         for col in from..to {
             self.cells.push(Cell {
@@ -308,6 +339,58 @@ mod tests {
         let f = d.function.as_ref().unwrap();
         assert_eq!((f.col, f.rows, f.input_rows.clone()), (1, 3, vec![0, 1]));
         assert_eq!((d.cols, d.rows), (8, 3));
+    }
+
+    #[test]
+    fn widening_moves_coils_to_the_new_rail() {
+        let mut d = diagram(vec![
+            Op::Load(bit("R0.0", true)),
+            Op::Out(bit("G8.4", false)),
+            Op::Out(bit("G1008.4", false)),
+        ]);
+        d.widen(11);
+        assert_eq!(d.cols, 11);
+        assert_eq!(
+            contacts(&d),
+            [
+                (0, 0, "R0.0".into()),
+                (10, 0, "(G8.4)".into()),
+                (10, 1, "(G1008.4)".into())
+            ]
+        );
+        assert_eq!(
+            d.links,
+            [Link {
+                col: 10,
+                top: 0,
+                bottom: 1
+            }]
+        );
+        // Row 0 is wired continuously from the contact to the coil.
+        for col in 1..10 {
+            assert!(
+                d.cells
+                    .iter()
+                    .any(|c| c.col == col && c.row == 0 && c.kind == CellKind::Wire),
+                "col {col}"
+            );
+        }
+
+        // Without coils the wire runs to the rail; narrowing does nothing.
+        let mut d = diagram(vec![Op::Function(FunctionCall {
+            number: 1,
+            name: "END1".into(),
+            params: vec![],
+            hidden: vec![],
+        })]);
+        d.widen(10);
+        let wired = d
+            .cells
+            .iter()
+            .filter(|c| c.row == 0 && c.kind == CellKind::Wire);
+        assert_eq!(wired.count(), 1 + 10 - 3);
+        d.widen(4);
+        assert_eq!(d.cols, 10);
     }
 
     #[test]

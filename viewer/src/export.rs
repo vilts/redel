@@ -184,50 +184,95 @@ pub fn listing_text(doc: &Document) -> String {
 const MARGIN: f32 = 36.0;
 const CELL_W: f32 = 42.0;
 const CELL_H: f32 = 28.0;
-const NET_HEADING: f32 = 13.0;
-const NET_GAP: f32 = 9.0;
+/// Room left of the left rail for the net number and step.
+const LABEL_W: f32 = 40.0;
+const NET_GAP: f32 = 7.0;
+/// Least room right of the right rail for coil comments.
 const COMMENT_W: f32 = 150.0;
+const RAIL: f32 = 1.4;
 const SMALL: f32 = 5.8;
 const PAGE_TOP: f32 = MARGIN + 22.0;
 
-/// The ladder, net by net on A4 pages, after a title page.
+/// The ladder, net by net on landscape A4 pages, after a title page.
+///
+/// Like the viewer, every net is widened to the widest one and drawn at
+/// one scale, so the power rails run unbroken down each page with the net
+/// number and step left of the rail.
 pub fn ladder_pdf(doc: &Document) -> Vec<u8> {
-    let mut pdf = Pdf::new();
+    let mut pdf = Pdf::new(pdf::A4_LONG, pdf::A4_SHORT);
     title_page(&mut pdf, doc);
 
-    let usable_w = pdf::PAGE_WIDTH - 2.0 * MARGIN;
-    let bottom = pdf::PAGE_HEIGHT - MARGIN;
+    let mut diagrams: Vec<_> = doc
+        .rom
+        .program
+        .nets
+        .iter()
+        .map(|net| Rung::from_net(net).map(|r| Diagram::new(&r)))
+        .collect();
+    let rail_cols = diagrams
+        .iter()
+        .filter_map(|d| d.as_ref().ok().map(|d| d.cols))
+        .max()
+        .unwrap_or(1);
+    for d in diagrams.iter_mut().flatten() {
+        d.widen(rail_cols);
+    }
+    // One scale for all nets, shrinking only if the widest does not fit.
+    let usable_w = pdf.width() - 2.0 * MARGIN - LABEL_W;
+    let scale = (usable_w / (f32::from(rail_cols) * CELL_W + COMMENT_W)).min(1.0);
+    let left = MARGIN + LABEL_W;
+    let right = left + f32::from(rail_cols) * CELL_W * scale;
+    let bottom = pdf.height() - MARGIN;
+
+    let rails = |pdf: &mut Pdf, top: f32, bot: f32| {
+        pdf.line(left, top, left, bot, RAIL);
+        pdf.line(right, top, right, bot, RAIL);
+    };
     let mut y = f32::INFINITY;
-    for net in &doc.rom.program.nets {
-        let diagram = Rung::from_net(net).map(|r| Diagram::new(&r));
-        let (cols, rows) = diagram.as_ref().map_or((1, 1), |d| (d.cols, d.rows));
-        // Narrow wide nets so the rail and comments still fit the page.
-        let scale = (usable_w / (f32::from(cols) * CELL_W + COMMENT_W)).min(1.0);
-        let height = NET_HEADING + f32::from(rows) * CELL_H * scale + NET_GAP;
+    let mut page_top = PAGE_TOP;
+    for (net, diagram) in doc.rom.program.nets.iter().zip(&diagrams) {
+        let rows = diagram.as_ref().map_or(1, |d| d.rows);
+        let height = f32::from(rows) * CELL_H * scale;
         if y + height > bottom {
+            if y.is_finite() {
+                rails(&mut pdf, page_top, y - NET_GAP);
+            }
             new_ladder_page(&mut pdf, doc);
             y = PAGE_TOP;
+            page_top = y;
         }
+        let mid = y + CELL_H * scale / 2.0;
         pdf.text(
             MARGIN,
-            y,
+            mid - 8.0,
             7.0,
             Font::Bold,
             Align::Left,
-            &format!("N{:05}  step {}", net.number, net.first_step().unwrap_or(0)),
+            &format!("N{:05}", net.number),
         );
-        match &diagram {
-            Ok(d) => draw_diagram(&mut pdf, doc, d, MARGIN, y + NET_HEADING, scale),
+        pdf.text(
+            MARGIN,
+            mid + 1.0,
+            SMALL,
+            Font::Regular,
+            Align::Left,
+            &format!("step {}", net.first_step().unwrap_or(0)),
+        );
+        match diagram {
+            Ok(d) => draw_diagram(&mut pdf, doc, d, left, y, scale),
             Err(e) => pdf.text(
-                MARGIN,
-                y + NET_HEADING,
+                left + 4.0,
+                mid - SMALL / 2.0,
                 SMALL,
                 Font::Regular,
                 Align::Left,
                 &format!("cannot draw this net ({e})"),
             ),
         }
-        y += height;
+        y += height + NET_GAP;
+    }
+    if y.is_finite() {
+        rails(&mut pdf, page_top, y - NET_GAP);
     }
     pdf.finish(&format!("{} ladder", doc.file_name))
 }
@@ -275,7 +320,7 @@ fn new_ladder_page(pdf: &mut Pdf, doc: &Document) {
         &doc.file_name,
     );
     pdf.text(
-        pdf::PAGE_WIDTH - MARGIN - 40.0,
+        pdf.width() - MARGIN - 40.0,
         MARGIN,
         7.0,
         Font::Regular,
@@ -285,7 +330,7 @@ fn new_ladder_page(pdf: &mut Pdf, doc: &Document) {
     pdf.line(
         MARGIN,
         MARGIN + 11.0,
-        pdf::PAGE_WIDTH - MARGIN,
+        pdf.width() - MARGIN,
         MARGIN + 11.0,
         0.3,
     );
@@ -298,11 +343,29 @@ fn draw_diagram(pdf: &mut Pdf, doc: &Document, d: &Diagram, x0: f32, y0: f32, sc
     let line = 0.6;
     let x = |col: u16| x0 + f32::from(col) * cw;
     let mid = |row: u16| y0 + (f32::from(row) + 0.5) * ch;
-    let height = f32::from(d.rows) * ch;
+    // The rails are drawn per page by the caller.
     let right = x(d.cols);
 
-    pdf.line(x0, y0, x0, y0 + height, 1.4);
-    pdf.line(right, y0, right, y0 + height, 1.4);
+    // Each run of wire cells as one line, so viewers show no joins.
+    let mut wires: Vec<(u16, u16)> = d
+        .cells
+        .iter()
+        .filter(|c| c.kind == CellKind::Wire)
+        .map(|c| (c.row, c.col))
+        .collect();
+    wires.sort_unstable();
+    wires.dedup();
+    let mut i = 0;
+    while i < wires.len() {
+        let (row, start) = wires[i];
+        let mut end = start + 1;
+        while i + 1 < wires.len() && wires[i + 1] == (row, end) {
+            end += 1;
+            i += 1;
+        }
+        pdf.line(x(start), mid(row), x(end), mid(row), line);
+        i += 1;
+    }
 
     for cell in &d.cells {
         let (l, r, top, y) = (
@@ -314,7 +377,7 @@ fn draw_diagram(pdf: &mut Pdf, doc: &Document, d: &Diagram, x0: f32, y0: f32, sc
         let c = (l + r) / 2.0;
         let half = 4.0 * scale;
         match cell.kind {
-            CellKind::Wire => pdf.line(l, y, r, y, line),
+            CellKind::Wire => {}
             CellKind::Contact(b) | CellKind::Coil(b) => {
                 pdf.line(l, y, c - half, y, line);
                 pdf.line(c + half, y, r, y, line);

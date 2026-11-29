@@ -1,13 +1,13 @@
-//! A minimal PDF writer: A4 pages with lines, circles, rectangles and
+//! A minimal PDF writer: pages of one size with lines, circles, rectangles and
 //! text in the standard Courier fonts (not embedded, ASCII/Latin-1 only).
 //!
 //! Coordinates are in points from the top-left corner of the page.
 
 use std::fmt::Write as _;
 
-/// A4 in points (210 × 297 mm).
-pub const PAGE_WIDTH: f32 = 595.28;
-pub const PAGE_HEIGHT: f32 = 841.89;
+/// A4 in points (210 × 297 mm): the short and the long side.
+pub const A4_SHORT: f32 = 595.28;
+pub const A4_LONG: f32 = 841.89;
 
 /// Width of one Courier character as a fraction of the font size.
 pub const COURIER_ADVANCE: f32 = 0.6;
@@ -25,14 +25,28 @@ pub enum Align {
 }
 
 /// A document being built, one content stream per page.
-#[derive(Default)]
 pub struct Pdf {
     pages: Vec<String>,
+    width: f32,
+    height: f32,
 }
 
 impl Pdf {
-    pub fn new() -> Self {
-        Self::default()
+    /// A document whose pages are `width` × `height` points.
+    pub fn new(width: f32, height: f32) -> Self {
+        Self {
+            pages: Vec::new(),
+            width,
+            height,
+        }
+    }
+
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    pub fn height(&self) -> f32 {
+        self.height
     }
 
     pub fn new_page(&mut self) {
@@ -51,7 +65,7 @@ impl Pdf {
     }
 
     pub fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32) {
-        let (y1, y2) = (PAGE_HEIGHT - y1, PAGE_HEIGHT - y2);
+        let (y1, y2) = (self.height - y1, self.height - y2);
         let _ = writeln!(
             self.out(),
             "{width:.2} w {x1:.2} {y1:.2} m {x2:.2} {y2:.2} l S"
@@ -59,14 +73,14 @@ impl Pdf {
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, width: f32) {
-        let y = PAGE_HEIGHT - y - h;
+        let y = self.height - y - h;
         let _ = writeln!(self.out(), "{width:.2} w {x:.2} {y:.2} {w:.2} {h:.2} re S");
     }
 
     /// Circle outline, from four Bézier quarter arcs.
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, width: f32) {
         const K: f32 = 0.552_284_8;
-        let cy = PAGE_HEIGHT - cy;
+        let cy = self.height - cy;
         let k = K * r;
         let _ = writeln!(
             self.out(),
@@ -92,7 +106,7 @@ impl Pdf {
             Align::Left => x,
             Align::Center => x - text_width(text, size) / 2.0,
         };
-        let baseline = PAGE_HEIGHT - y - size * 0.8;
+        let baseline = self.height - y - size * 0.8;
         let f = match font {
             Font::Regular => "F1",
             Font::Bold => "F2",
@@ -115,6 +129,7 @@ impl Pdf {
             out.extend_from_slice(b"\nendobj\n");
         };
 
+        let (width, height) = (self.width, self.height);
         let pages = if self.pages.is_empty() {
             vec![String::new()]
         } else {
@@ -149,7 +164,7 @@ impl Pdf {
             obj(
                 &mut out,
                 format!(
-                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] \
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] \
                      /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {contents} 0 R >>"
                 )
                 .as_bytes(),
@@ -220,7 +235,7 @@ mod tests {
 
     #[test]
     fn cross_reference_offsets_point_at_objects() {
-        let mut pdf = Pdf::new();
+        let mut pdf = Pdf::new(A4_SHORT, A4_LONG);
         pdf.text(10.0, 10.0, 9.0, Font::Bold, Align::Left, "Hello (world)");
         pdf.new_page();
         pdf.line(0.0, 0.0, 100.0, 100.0, 1.0);

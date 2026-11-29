@@ -194,8 +194,14 @@ impl eframe::App for ViewerApp {
         if self.document.is_some()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
         {
-            self.tab = Tab::Search;
-            self.search.focus = true;
+            // In the ladder, Ctrl+F finds in the diagram; elsewhere it
+            // opens the Search tab.
+            if self.tab == Tab::Ladder {
+                self.ladder_state.find.focus = true;
+            } else {
+                self.tab = Tab::Search;
+                self.search.focus = true;
+            }
         }
 
         egui::Panel::top("top_bar").show(ui, |ui| self.top_bar(ui));

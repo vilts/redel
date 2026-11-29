@@ -190,7 +190,7 @@ pub fn show(
         state.searched = state.query.clone();
     }
     if state.searched.trim().is_empty() {
-        ui.weak("Type to search. Ctrl+F comes back here from any tab.");
+        ui.weak("Type to search. Ctrl+F comes back here from any tab except Ladder, which has its own find bar.");
         return None;
     }
     let count = |k: HitKind| state.hits.iter().filter(|h| h.kind == k).count();
