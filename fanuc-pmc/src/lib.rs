@@ -12,11 +12,13 @@
 //! [`ladder::decode`].
 
 pub mod address_map;
+pub mod areas;
 pub mod container;
 pub mod header;
 pub mod ladder;
 pub mod le;
 pub mod messages;
+pub mod params;
 pub mod rom;
 pub mod symbols;
 pub mod title;

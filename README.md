@@ -11,14 +11,18 @@ It runs in the browser (Rust compiled to WebAssembly) or as a desktop program. T
 - **Ladder diagram** of every net, with symbols, addresses and coil comments.
 - **Cross-reference**: click a contact, coil or parameter to see every place it is used, and jump there.
 - **Mnemonic listing**, **symbol table**, **alarm messages**, and a **search** across all of them (Ctrl+F).
+- **Where is it set**: double-click a contact to jump to the coil that writes it; right-click for every coil, or for the function instructions that may write it when no coil does.
+- **PMC parameters**: open the parameter backup punched out from the control (`N60000 P…` lines) next to the ROM to see timer presets in the ladder, keep relays and the data table.
+- **Checks**: bits read but never written, coils written in several places, unused symbols and addresses without a symbol.
+- **Navigation**: back/forward (Alt+Left/Right, mouse side buttons), a minimap of the whole ladder, find in the ladder.
 - **Export**: ladder diagram as PDF (A4), listing as text, symbols, cross-reference and alarms as CSV.
 
-Accepted files: ROM writer card-record files (80-byte records), Motorola S-record files punched out from the control, and raw ROM images.
+Accepted files: ROM writer card-record files (80-byte records), Motorola S-record files punched out from the control, and raw ROM images; and, once a ROM is open, a PMC parameter backup in tape format.
 
 ## Use it
 
 - **Browser:** open the published page and drop a ROM file onto it, or click **Open…**.
-- **Desktop:** `cargo run --release -p redel-viewer -- <rom file> [--net N]`
+- **Desktop:** `cargo run --release -p redel-viewer -- <rom file> [parameter file] [--net N]`
 
 ## Build
 
@@ -50,4 +54,6 @@ No machine ROMs or printouts are included; they are the machine builders' work. 
 
 ## Licence
 
-Apache-2.0. This project is not affiliated with FANUC; "FANUC" and "PMC" are used only to say which ROMs it reads.
+Apache-2.0. The viewer bundles the Hack Bold font (MIT and Bitstream Vera licences, see `viewer/assets/fonts/Hack-LICENSE.md`).
+
+This project is not affiliated with FANUC; "FANUC" and "PMC" are used only to say which ROMs it reads.

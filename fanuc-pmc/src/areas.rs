@@ -1,0 +1,55 @@
+//! What the PMC memory areas hold, for explaining where a signal comes
+//! from when no coil in the ladder sets it.
+
+use redel_core::Address;
+
+/// First byte of the system relays (R9000 and up), set by the PMC itself,
+/// e.g. the result flags of functional instructions.
+pub const SYSTEM_RELAYS: u32 = 9000;
+
+/// A short description of what holds address `a`, or `None` if unknown.
+pub fn describe(a: Address) -> Option<&'static str> {
+    Some(match a.area.letter() {
+        'X' => "input from the machine",
+        'Y' => "output to the machine",
+        'F' => "signal from the CNC",
+        'G' => "signal to the CNC",
+        'R' if a.byte >= SYSTEM_RELAYS => "system relay, set by the PMC",
+        'R' => "internal relay",
+        'A' => "alarm message request",
+        'K' => "keep relay, set in the PMC parameters",
+        'D' => "data table, set in the PMC parameters",
+        'T' => "timer preset, set in the PMC parameters",
+        'C' => "counter, set in the PMC parameters",
+        _ => return None,
+    })
+}
+
+/// Whether `a` is written from outside the ladder (machine inputs, CNC
+/// signals, parameters, system relays), so reading it without a coil is
+/// normal.
+pub fn set_outside_ladder(a: Address) -> bool {
+    match a.area.letter() {
+        'X' | 'F' | 'K' | 'D' | 'T' | 'C' => true,
+        'R' => a.byte >= SYSTEM_RELAYS,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(s: &str) -> Address {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn known_areas() {
+        assert_eq!(describe(a("X1008.4")), Some("input from the machine"));
+        assert_eq!(describe(a("R9000.0")), Some("system relay, set by the PMC"));
+        assert_eq!(describe(a("Q1.0")), None);
+        assert!(set_outside_ladder(a("F1.0")) && set_outside_ladder(a("R9000.1")));
+        assert!(!set_outside_ladder(a("R70.0")));
+    }
+}

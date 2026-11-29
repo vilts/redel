@@ -438,12 +438,15 @@ fn draw_diagram(pdf: &mut Pdf, doc: &Document, d: &Diagram, x0: f32, y0: f32, sc
         }
         pdf.line(r, mid(f.row), x(f.col + f.cols), mid(f.row), line);
         let mut lines = vec![(format!("SUB{} {}", f.call.number, f.call.name), Font::Bold)];
-        for p in &f.call.params {
+        for (i, p) in f.call.params.iter().enumerate() {
             let mut text = format_param(p);
             if let Param::Address(a) = p {
                 if let Some(s) = doc.symbol(*a) {
                     text = format!("{text} {}", s.name);
                 }
+            }
+            if let Some(v) = doc.param_value(&f.call, i) {
+                text = format!("{text} {v}");
             }
             lines.push((text, Font::Regular));
         }

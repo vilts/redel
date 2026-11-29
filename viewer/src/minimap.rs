@@ -11,6 +11,7 @@ use redel_core::layout::CellKind;
 
 use crate::document::Document;
 use crate::ladder_view::{self, CELL, GAP, LadderLayout, LadderState, MARGIN, TOP};
+use crate::xref_view;
 
 /// Width of the minimap in points.
 pub const WIDTH: f32 = 96.0;
@@ -87,10 +88,15 @@ pub fn show(
     if let Some(key) = selection {
         let selected = Color32::from_rgba_unmultiplied(86, 152, 242, 80);
         let mut last = None;
-        for u in doc.xref.uses(key) {
-            if last != Some(u.net) {
-                mark(u.net, rect.left(), selected);
-                last = Some(u.net);
+        let mut nets: Vec<u32> = xref_view::uses_with_bits(doc, key)
+            .iter()
+            .map(|(_, u)| u.net)
+            .collect();
+        nets.sort_unstable();
+        for u in nets {
+            if last != Some(u) {
+                mark(u, rect.left(), selected);
+                last = Some(u);
             }
         }
     }
@@ -118,9 +124,9 @@ pub fn show(
 
     // The use the pointer is over in the uses panel: an arrow at its row.
     let hovered = state.hovered_use.as_ref();
-    let at = hovered.and_then(|u| {
+    let at = hovered.and_then(|(k, u)| {
         let net = layout.net(u.net)?;
-        let row = selection.and_then(|k| ladder_view::use_row(doc, layout, k, u));
+        let row = ladder_view::use_row(doc, layout, k, u);
         Some(net.top + (f32::from(row.unwrap_or(0)) + 0.5) * CELL.y)
     });
     if let Some(at) = at {

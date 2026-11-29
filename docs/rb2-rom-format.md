@@ -291,6 +291,28 @@ Net 17, steps 77–84 (ADDB):
 
 `cargo run -p fanuc-pmc --example listing -- <rom> [first net] [last net]` prints the decoded listing.
 
+## PMC parameter backup (tape format)
+
+Not part of the ROM: the PMC parameters (timer presets, counters, keep
+relays, data table) are punched out from the control as a separate text
+file. The Star backup (`ParamPMC`) starts with `ESC & H E :`, then `%`,
+then one `Nnnnnn Pvalue` line per entry (CR LF, values sometimes followed
+by a space). Read by `fanuc-pmc::params`.
+
+| N numbers | Content | Status |
+|---|---|---|
+| 60000 + byte | Timer presets, 2 bytes per timer: timer n at N60000 + 2(n−1). 40 timers. | **Verified**: the 23 timers the ladder's TMR instructions use are the only ones with a non-zero preset (timers 10 and 19 are used and set to 0). |
+| 61000 + byte | Counters, 2-byte entries (preset and current value, 4 bytes per counter). | Inferred: the Star ladder has no counters and all 40 entries are 0. |
+| 62000 + byte | Keep relays K0–K19, one byte as 8 binary digits, **bit 7 first**. | **Verified**: K5 = `00001000` sets K5.3, a defined keep relay (WKEJ.P); read the other way it would set the undefined K5.4. |
+| 63000 | Number of data-table groups (10). | **Verified** with the groups below. |
+| 63002 + 8g | Group g: +0 flags (binary digits), +1 type (0 byte, 1 word, 2 double word), +2 length in bytes, +4 start address. | **Verified**: the 10 groups lie back to back from D0 (start + length = next start). |
+| 64000 + byte | Data-table values, one entry per value, as wide as its group's type. | **Verified**: every entry follows the previous one by the data width or starts a group (e.g. D10, D14, … in the double-word group). |
+
+Timer units: the stored value counts steps, **8 ms for timers 1–8 and
+48 ms for the others** (inferred). The values give round times only in
+these units: 1250 × 48 ms = 60 s, 125 × 48 ms = 6 s, 375 × 8 ms = 3 s,
+and 12, 25, 37 are 0.6 s, 1.2 s, 1.8 s divided by 48 ms and rounded down.
+
 ## Printout format (test oracle)
 
 `PRTDAT.DMP`: 1.7 MB, about 27 900 lines with CRLF endings. Sections in order, with page counts: TITLE DATA (1), SYSTEM & PARAMATER (1, sic), SYMBOL & COMMENT (24), LADDER DIAGRAM (98, 564 nets), CROSS REFERENCE (80), BIT ADDRESS MAP (213). There is **no alarm-message section**, so message decoding has no oracle. `STAR_LADDER.TXT` (7 481 lines) is the title, parameter and ladder part only.
@@ -320,3 +342,4 @@ Net 17, steps 77–84 (ADDB):
 - Opcodes for WRT.NOT, SET, RST and the other SUBs (CTR, ROT, COD, …) need a program that uses them.
 - JMP's two zero words after the jump distance.
 - Are section offsets fixed for all RB2 ROMs? A second RB2 ROM would answer this.
+- Parameter backup: counter layout and units, and the meaning of the data-table group flags.

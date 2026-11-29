@@ -3,6 +3,7 @@
 //! This crate holds no I/O and no platform calls, so it compiles to `wasm32`.
 
 pub mod address;
+pub mod checks;
 pub mod layout;
 pub mod program;
 pub mod rung;

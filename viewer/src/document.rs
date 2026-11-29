@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 
 use fanuc_pmc::ladder::{RB2_TABLES, mnemonic, numbered_resource};
+use fanuc_pmc::params::{PmcParams, format_millis};
 use fanuc_pmc::rom::{self, Rom};
-use redel_core::{Address, CrossReference, Op};
+use redel_core::{Address, CrossReference, FunctionCall, Op, Param, XrefKey};
 
 /// One line of the mnemonic listing.
 pub enum ListingRow {
@@ -26,6 +27,8 @@ pub struct Document {
     pub rom: Rom,
     pub listing: Vec<ListingRow>,
     pub xref: CrossReference,
+    /// PMC parameter backup opened alongside, with its file name.
+    pub params: Option<(String, PmcParams)>,
     symbol_of: HashMap<Address, usize>,
 }
 
@@ -60,8 +63,56 @@ impl Document {
             rom,
             listing,
             xref,
+            params: None,
             symbol_of,
         })
+    }
+
+    /// Value of `address` in the parameter backup, as text: a keep relay
+    /// bit as 0/1, a T, C, K or D byte address as its stored value.
+    pub fn stored_value(&self, address: Address) -> Option<String> {
+        let (_, params) = self.params.as_ref()?;
+        let area = address.area.letter();
+        match address.bit {
+            Some(bit) => params
+                .bit(area, address.byte, bit)
+                .map(|on| u8::from(on).to_string()),
+            None => params
+                .value(area, address.byte)
+                .map(|v| v.value.to_string()),
+        }
+    }
+
+    /// Preset of timer `n` from the parameter backup, e.g. `1.2 s`.
+    pub fn timer_preset(&self, n: u32) -> Option<String> {
+        let (_, params) = self.params.as_ref()?;
+        params.timer(n).map(|t| format_millis(t.millis()))
+    }
+
+    /// Parameter-backup value for parameter `index` of a functional
+    /// instruction, as `= …` text to append to it.
+    pub fn param_value(&self, call: &FunctionCall, index: usize) -> Option<String> {
+        if call.number == 3 && index == 0 {
+            let (_, n) = numbered_resource(call)?;
+            return self.timer_preset(n).map(|t| format!("= {t}"));
+        }
+        match call.params.get(index)? {
+            Param::Address(a) => self.stored_value(*a).map(|v| format!("= {v}")),
+            _ => None,
+        }
+    }
+
+    /// Value text for a cross-reference key, for tooltips.
+    pub fn key_value(&self, key: &XrefKey) -> Option<String> {
+        match key {
+            XrefKey::Address(a) => self
+                .stored_value(*a)
+                .map(|v| format!("Parameter backup: {v}")),
+            XrefKey::Numbered { name, number } if name == "TMR" => {
+                self.timer_preset(*number).map(|t| format!("Preset: {t}"))
+            }
+            XrefKey::Numbered { .. } => None,
+        }
     }
 
     /// Symbol name and comment for an address, if it has an entry.

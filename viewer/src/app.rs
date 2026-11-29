@@ -9,7 +9,7 @@ use crate::export::Export;
 use crate::ladder_view::{self, LadderLayout, LadderState};
 use crate::save::{self, Notice};
 use crate::search::{self, SearchState};
-use crate::{alarms_view, xref_view};
+use crate::{alarms_view, checks_view, params_view, xref_view};
 use redel_core::XrefKey;
 
 /// A file picked or dropped, waiting to be decoded on the UI thread.
@@ -23,6 +23,8 @@ enum Tab {
     Symbols,
     Xref,
     Alarms,
+    Params,
+    Checks,
     Search,
 }
 
@@ -48,6 +50,9 @@ pub struct ViewerApp {
     xref_filter: String,
     alarm_filter: String,
     search: SearchState,
+    /// Checks tab: its state, and its findings once computed.
+    checks: checks_view::ChecksState,
+    findings: Option<checks_view::Findings>,
     selection: Option<XrefKey>,
     /// Places to go back to (last is the most recent) and forward to.
     back: Vec<Place>,
@@ -57,7 +62,8 @@ pub struct ViewerApp {
 }
 
 impl ViewerApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        crate::fonts::install(&cc.egui_ctx);
         Self::empty()
     }
 
@@ -72,6 +78,8 @@ impl ViewerApp {
             xref_filter: String::new(),
             alarm_filter: String::new(),
             search: SearchState::default(),
+            checks: checks_view::ChecksState::default(),
+            findings: None,
             selection: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -82,10 +90,21 @@ impl ViewerApp {
 
     /// Open a file given at start (native command line).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_initial(&mut self, name: String, bytes: Result<Vec<u8>, String>, net: Option<u32>) {
-        match bytes {
-            Ok(bytes) => self.open(name, &bytes),
-            Err(e) => self.error = Some(format!("Cannot read {name}: {e}")),
+    pub fn open_initial(
+        &mut self,
+        files: Vec<(String, Result<Vec<u8>, String>)>,
+        net: Option<u32>,
+    ) {
+        // The ROM first, so a parameter file given before it still attaches.
+        let (params, roms): (Vec<_>, Vec<_>) = files.into_iter().partition(|(_, b)| {
+            b.as_ref()
+                .is_ok_and(|b| fanuc_pmc::params::PmcParams::parse(b).is_ok())
+        });
+        for (name, bytes) in roms.into_iter().chain(params) {
+            match bytes {
+                Ok(bytes) => self.open(name, &bytes),
+                Err(e) => self.error = Some(format!("Cannot read {name}: {e}")),
+            }
         }
         if let (Some(n), Some(layout)) = (net, &self.ladder) {
             self.ladder_state.jump(layout, n);
@@ -94,11 +113,35 @@ impl ViewerApp {
     }
 
     fn open(&mut self, name: String, bytes: &[u8]) {
+        // A PMC parameter backup belongs to the ROM already open.
+        if let Ok(params) = fanuc_pmc::params::PmcParams::parse(bytes) {
+            match &mut self.document {
+                Some(doc) => {
+                    if let Ok(mut n) = self.notice.lock() {
+                        *n = Some(format!(
+                            "PMC parameters from {name}: {} timers, {} keep relays, {} data values",
+                            params.count('T'),
+                            params.count('K'),
+                            params.count('D')
+                        ));
+                    }
+                    doc.params = Some((name, params));
+                    self.error = None;
+                }
+                None => {
+                    self.error = Some(format!(
+                        "{name} is a PMC parameter backup: open the ROM first, then this file."
+                    ));
+                }
+            }
+            return;
+        }
         match Document::load(name, bytes) {
             Ok(doc) => {
                 self.ladder = Some(LadderLayout::new(&doc));
                 self.ladder_state = LadderState::default();
                 self.selection = None;
+                self.findings = None;
                 self.back.clear();
                 self.forward.clear();
                 self.document = Some(doc);
@@ -114,7 +157,7 @@ impl ViewerApp {
         let ctx = ctx.clone();
         let task = async move {
             let Some(file) = rfd::AsyncFileDialog::new()
-                .set_title("Open PMC ROM")
+                .set_title("Open a PMC ROM or its parameter backup")
                 .pick_file()
                 .await
             else {
@@ -260,6 +303,8 @@ impl ViewerApp {
                 ui.selectable_value(&mut self.tab, Tab::Symbols, "Symbols");
                 ui.selectable_value(&mut self.tab, Tab::Xref, "Cross-reference");
                 ui.selectable_value(&mut self.tab, Tab::Alarms, "Alarms");
+                ui.selectable_value(&mut self.tab, Tab::Params, "Parameters");
+                ui.selectable_value(&mut self.tab, Tab::Checks, "Checks");
                 ui.selectable_value(&mut self.tab, Tab::Search, "Search");
                 ui.separator();
                 ui.menu_button("Export", |ui| {
@@ -365,17 +410,31 @@ impl eframe::App for ViewerApp {
                         );
                     }
                 }
-                Tab::Xref | Tab::Alarms => {
-                    let jump = if self.tab == Tab::Xref {
-                        xref_view::show(ui, doc, &mut self.xref_filter, &mut self.selection)
-                    } else {
-                        alarms_view::show(ui, doc, &mut self.alarm_filter, &mut self.selection)
+                Tab::Xref | Tab::Alarms | Tab::Params | Tab::Checks => {
+                    let jump = match self.tab {
+                        Tab::Xref => {
+                            xref_view::show(ui, doc, &mut self.xref_filter, &mut self.selection)
+                        }
+                        Tab::Alarms => {
+                            alarms_view::show(ui, doc, &mut self.alarm_filter, &mut self.selection)
+                        }
+                        Tab::Params => params_view::show(ui, doc, &mut self.selection),
+                        _ => {
+                            let findings = self
+                                .findings
+                                .get_or_insert_with(|| checks_view::Findings::new(doc));
+                            checks_view::show(
+                                ui,
+                                doc,
+                                findings,
+                                &mut self.checks,
+                                &mut self.selection,
+                            )
+                        }
                     };
-                    if let (Some(u), Some(layout), Some(key)) =
-                        (jump, &self.ladder, self.selection.as_ref())
-                    {
+                    if let (Some((key, u)), Some(layout)) = (jump, &self.ladder) {
                         self.tab = Tab::Ladder;
-                        self.ladder_state.jump_to_use(doc, layout, key, &u);
+                        self.ladder_state.jump_to_use(doc, layout, &key, &u);
                     }
                 }
                 Tab::Search => {
@@ -439,6 +498,7 @@ fn welcome(ui: &mut egui::Ui) {
         ui.heading("redel");
         ui.label("Viewer for PLC ladder programs stored in ROM images.");
         ui.label("Supports FANUC PMC-RB2 ROMs: card-record, S-record and raw images.");
+        ui.label("Open the PMC parameter backup as well to see timer presets and keep relays.");
         ui.add_space(12.0);
         ui.label("Click Open… or drop a ROM file here.");
         ui.weak("The file is read on this computer and never uploaded.");
@@ -464,7 +524,16 @@ fn info_view(ui: &mut egui::Ui, doc: &Document) {
         ui.add_space(12.0);
         ui.heading("File");
         let symbols_with_comment = p.symbols.iter().filter(|s| !s.comment.is_empty()).count();
-        let rows: [(&str, String); 7] = [
+        let params = match &doc.params {
+            Some((name, p)) => format!(
+                "{name}: {} timers, {} keep relays, {} data values",
+                p.count('T'),
+                p.count('K'),
+                p.count('D')
+            ),
+            None => "none loaded (open or drop the parameter backup)".to_string(),
+        };
+        let rows: [(&str, String); 8] = [
             (
                 "File",
                 format!("{} ({} bytes)", doc.file_name, doc.file_size),
@@ -486,6 +555,7 @@ fn info_view(ui: &mut egui::Ui, doc: &Document) {
                 "Symbols",
                 format!("{} ({symbols_with_comment} with comment)", p.symbols.len()),
             ),
+            ("PMC parameters", params),
         ];
         egui::Grid::new("file")
             .num_columns(2)
@@ -622,6 +692,58 @@ fn symbols_view(ui: &mut egui::Ui, doc: &Document, filter: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parameter_file_attaches_to_the_open_rom() {
+        let (Some(rom), Some(params)) = (
+            test_support::read_private("STAR.ROM"),
+            test_support::read_private("ParamPMC"),
+        ) else {
+            return;
+        };
+        let mut app = ViewerApp::empty();
+        // Before a ROM is open it is refused with an explanation.
+        app.open("ParamPMC".into(), &params);
+        assert!(app.document.is_none());
+        assert!(app.error.as_ref().unwrap().contains("open the ROM first"));
+
+        app.open("STAR.ROM".into(), &rom);
+        app.open("ParamPMC".into(), &params);
+        let doc = app.document.as_ref().unwrap();
+        assert_eq!(doc.params.as_ref().unwrap().0, "ParamPMC");
+        assert!(app.error.is_none());
+
+        // The timer box of TMR 5 (tool breakage timer) shows its preset:
+        // 6 steps of 8 ms.
+        let call = doc
+            .rom
+            .program
+            .nets
+            .iter()
+            .flat_map(|n| &n.instructions)
+            .find_map(|i| match &i.op {
+                redel_core::Op::Function(f)
+                    if f.number == 3 && f.params[0] == redel_core::Param::Number(5) =>
+                {
+                    Some(f)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(doc.param_value(call, 0).as_deref(), Some("= 48 ms"));
+        let tmr9 = XrefKey::Numbered {
+            name: "TMR".into(),
+            number: 9,
+        };
+        assert_eq!(doc.key_value(&tmr9).as_deref(), Some("Preset: 60 s"));
+        // Keep relay K5.3 is on in the backup; data D14 holds 100.
+        let k53 = XrefKey::Address("K5.3".parse().unwrap());
+        assert_eq!(doc.key_value(&k53).as_deref(), Some("Parameter backup: 1"));
+        assert_eq!(
+            doc.stored_value("D14".parse().unwrap()).as_deref(),
+            Some("100")
+        );
+    }
 
     #[test]
     fn back_returns_to_the_alarm_and_forward_to_the_net() {

@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Sense};
 use egui_extras::{Column, TableBuilder};
-use redel_core::{Use, XrefKey};
+use redel_core::XrefKey;
 
 use crate::document::Document;
 use crate::xref_view;
@@ -13,7 +13,7 @@ pub fn show(
     doc: &Document,
     filter: &mut String,
     selection: &mut Option<XrefKey>,
-) -> Option<Use> {
+) -> Option<xref_view::KeyedUse> {
     let jump = xref_view::uses_side_panel(ui, doc, "alarm_uses", selection);
 
     ui.horizontal(|ui| {

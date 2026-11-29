@@ -8,7 +8,7 @@ use redel_core::layout::{CellKind, Diagram, FUNCTION_LINES_PER_ROW};
 use redel_core::{Address, FunctionCall, Param, Rung, Use, UseKind, XrefKey};
 
 use crate::document::Document;
-use crate::{minimap, xref_view};
+use crate::{minimap, trace, xref_view};
 
 /// Grid cell size in points.
 pub(crate) const CELL: Vec2 = vec2(84.0, 48.0);
@@ -128,8 +128,10 @@ pub struct LadderState {
     pub view_height: f32,
     /// The minimap's picture of the ladder, made once per size and theme.
     pub minimap: Option<minimap::Cache>,
+    /// Element the context menu is open for.
+    context: Option<XrefKey>,
     /// Net of the use the pointer is over in the uses panel, this frame.
-    pub hovered_use: Option<Use>,
+    pub hovered_use: Option<xref_view::KeyedUse>,
     /// Set when a jump to a net was asked for this frame.
     pub jumped: bool,
 }
@@ -258,8 +260,11 @@ fn bit_matches(doc: &Document, needle: &str, a: Address) -> bool {
 /// The text lines of a function box: header, then one per parameter.
 fn function_lines(doc: &Document, call: &FunctionCall) -> Vec<(String, Option<Address>)> {
     let mut lines = vec![(format!("SUB{} {}", call.number, call.name), None)];
-    for param in &call.params {
+    for (i, param) in call.params.iter().enumerate() {
         let mut text = format_param(param);
+        if let Some(v) = doc.param_value(call, i) {
+            text = format!("{text} {v}");
+        }
         let mut address = None;
         if let Param::Address(a) = param {
             if let Some(sym) = doc.symbol(*a) {
@@ -372,10 +377,10 @@ pub fn show(
             .resizable(true)
             .default_size(320.0)
             .show(ui, |ui| {
-                if let Some(u) =
+                if let Some((k, u)) =
                     xref_view::uses_panel(ui, doc, &key, &mut close, &mut state.hovered_use)
                 {
-                    state.jump_to_use(doc, layout, &key, &u);
+                    state.jump_to_use(doc, layout, &k, &u);
                 }
             });
         if close {
@@ -424,7 +429,7 @@ pub fn show(
             selected: selection.as_ref(),
             find: &state.find.needle,
             current: state.find.current.map(|i| state.find.hits[i]),
-            hovered_net: state.hovered_use.as_ref().map(|u| u.net),
+            hovered_net: state.hovered_use.as_ref().map(|(_, u)| u.net),
             rail_width: layout.rail_width,
         };
         for net in &layout.nets[first..] {
@@ -439,6 +444,31 @@ pub fn show(
 
         if response.clicked() {
             *selection = hovered.clone();
+        }
+        // Double-click: go to the (first) coil that sets the element.
+        if response.double_clicked() {
+            if let Some(key) = &hovered {
+                if let Some(u) = trace::coils(doc, key).first() {
+                    state.jump_to_use(doc, layout, key, u);
+                }
+            }
+        }
+        // Right-click: where it is set, and its uses.
+        if response.secondary_clicked() {
+            state.context = hovered.clone();
+            *selection = hovered.clone();
+        }
+        let mut pick = None;
+        if let Some(key) = state.context.clone() {
+            response.context_menu(|ui| pick = trace::menu(ui, doc, &key));
+        }
+        match pick {
+            Some(trace::Pick::Use(key, u)) => {
+                state.jump_to_use(doc, layout, &key, &u);
+                *selection = Some(key);
+            }
+            Some(trace::Pick::Uses(key)) => *selection = Some(key),
+            None => {}
         }
         if let Some(key) = hovered {
             response.on_hover_ui_at_pointer(|ui| xref_view::key_summary(ui, doc, &key));
@@ -571,7 +601,7 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
             CellKind::Contact(b) | CellKind::Coil(b) => {
                 let key = XrefKey::Address(b.address);
                 let under_pointer = pointer.is_some_and(|pt| r.contains(pt));
-                if c.selected == Some(&key) {
+                if xref_view::selects(c.selected, &key) {
                     p.rect_filled(r.shrink(2.0), 4.0, s.selected);
                 } else if under_pointer {
                     p.rect_filled(r.shrink(2.0), 4.0, s.hover);
@@ -655,7 +685,11 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
             let galley = p.layout_no_wrap(text, s.small.clone(), color);
             let r = Rect::from_min_size(pos, galley.size()).expand(2.0);
             let under_pointer = key.is_some() && pointer.is_some_and(|pt| r.contains(pt));
-            if i > 0 && key.is_some() && c.selected == key.as_ref() {
+            if i > 0
+                && key
+                    .as_ref()
+                    .is_some_and(|k| xref_view::selects(c.selected, k))
+            {
                 p.rect_filled(r, 2.0, s.selected);
             } else if under_pointer {
                 p.rect_filled(r, 2.0, s.hover);

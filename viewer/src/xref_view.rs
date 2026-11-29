@@ -26,10 +26,26 @@ pub fn key_summary(ui: &mut egui::Ui, doc: &Document, key: &XrefKey) {
         }
     }
     let n = doc.xref.uses(key).len();
-    ui.weak(format!("{n} use{}", if n == 1 { "" } else { "s" }));
+    let all = uses_with_bits(doc, key).len();
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    if all > n {
+        ui.weak(format!(
+            "{n} use{}, {} more of its bits",
+            plural(n),
+            all - n
+        ));
+    } else {
+        ui.weak(format!("{n} use{}", plural(n)));
+    }
+    if let Some(value) = doc.key_value(key) {
+        ui.label(value);
+    }
+    if let Some(set) = crate::trace::summary(doc, key) {
+        ui.weak(set);
+    }
 }
 
-fn kind_text(kind: &UseKind) -> String {
+pub fn kind_text(kind: &UseKind) -> String {
     match kind {
         UseKind::Contact { negated: false } => "contact".into(),
         UseKind::Contact { negated: true } => "contact, inverted".into(),
@@ -47,15 +63,63 @@ fn kind_text(kind: &UseKind) -> String {
     }
 }
 
-/// List the uses of `key`. Returns the net the user clicked, if any;
-/// sets `close` when the user closes the panel.
+/// A use together with the key it is a use of (a bit, when listing the
+/// uses of a byte).
+pub type KeyedUse = (XrefKey, Use);
+
+/// The uses of `key`, and for a byte address also the uses of each of its
+/// bits, bit by bit. Each with the key it belongs to.
+pub fn uses_with_bits<'a>(doc: &'a Document, key: &XrefKey) -> Vec<(XrefKey, &'a Use)> {
+    let mut all: Vec<(XrefKey, &Use)> = doc
+        .xref
+        .uses(key)
+        .iter()
+        .map(|u| (key.clone(), u))
+        .collect();
+    if let XrefKey::Address(a) = key {
+        for (bit, _) in crate::trace::used_bits(doc, *a) {
+            let k = XrefKey::Address(bit);
+            all.extend(doc.xref.uses_of(bit).iter().map(|u| (k.clone(), u)));
+        }
+    }
+    all
+}
+
+/// Whether the selection `selected` covers `key`: the same key, or a byte
+/// address and one of its bits.
+pub fn selects(selected: Option<&XrefKey>, key: &XrefKey) -> bool {
+    match (selected, key) {
+        (Some(s), k) if s == k => true,
+        (Some(XrefKey::Address(byte)), XrefKey::Address(bit)) => {
+            byte.bit.is_none()
+                && bit.bit.is_some()
+                && byte.area == bit.area
+                && byte.byte == bit.byte
+        }
+        _ => false,
+    }
+}
+
+/// A label in the bundled bold monospace font, the size of body text.
+fn bold_label(ui: &mut egui::Ui, text: &str) {
+    let size = egui::TextStyle::Monospace.resolve(ui.style()).size;
+    ui.label(
+        egui::RichText::new(text)
+            .font(crate::fonts::bold(size))
+            .color(ui.visuals().strong_text_color()),
+    );
+}
+
+/// List the uses of `key` (for a byte, grouped by bit after the byte's
+/// own). Returns the use the user clicked, if any; sets `close` when the
+/// user closes the panel.
 pub fn uses_panel(
     ui: &mut egui::Ui,
     doc: &Document,
     key: &XrefKey,
     close: &mut bool,
-    hovered: &mut Option<Use>,
-) -> Option<Use> {
+    hovered: &mut Option<KeyedUse>,
+) -> Option<KeyedUse> {
     let mut jump = None;
     ui.horizontal(|ui| {
         ui.heading("Uses");
@@ -71,16 +135,26 @@ pub fn uses_panel(
         .id_salt("uses")
         .auto_shrink(false)
         .show(ui, |ui| {
-            for u in doc.xref.uses(key) {
+            let mut group: Option<XrefKey> = None;
+            for (k, u) in uses_with_bits(doc, key) {
+                // A heading for each bit of a byte.
+                if &k != key && group.as_ref() != Some(&k) {
+                    ui.add_space(14.0);
+                    let XrefKey::Address(bit) = &k else { continue };
+                    let name = doc.symbol(*bit).map_or("", |s| s.name.as_str());
+                    bold_label(ui, &format!("{bit}  {name}"));
+                    ui.add_space(2.0);
+                    group = Some(k.clone());
+                }
                 let label = format!("N{:05}  step {:<5} {}", u.net, u.step, kind_text(&u.kind));
                 let resp = ui
                     .selectable_label(false, egui::RichText::new(label).monospace())
                     .on_hover_text("Show this net in the ladder");
                 if resp.hovered() {
-                    *hovered = Some(u.clone());
+                    *hovered = Some((k.clone(), u.clone()));
                 }
                 if resp.clicked() {
-                    jump = Some(u.clone());
+                    jump = Some((k.clone(), u.clone()));
                 }
             }
         });
@@ -94,7 +168,7 @@ pub fn uses_side_panel(
     doc: &Document,
     id: &str,
     selection: &mut Option<XrefKey>,
-) -> Option<Use> {
+) -> Option<KeyedUse> {
     let key = selection.clone()?;
     let mut jump = None;
     let mut close = false;
@@ -117,7 +191,7 @@ pub fn show(
     doc: &Document,
     filter: &mut String,
     selection: &mut Option<XrefKey>,
-) -> Option<Use> {
+) -> Option<KeyedUse> {
     let jump = uses_side_panel(ui, doc, "xref_uses", selection);
 
     ui.horizontal(|ui| {
@@ -207,4 +281,48 @@ pub fn show(
             });
         });
     jump
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use redel_core::{Address, Area};
+
+    #[test]
+    fn a_byte_lists_its_own_uses_then_each_bit() {
+        let Some(bytes) = test_support::read_private("STAR.ROM") else {
+            return;
+        };
+        let doc = Document::load("STAR.ROM".into(), &bytes).unwrap();
+        let byte = XrefKey::Address("R20".parse().unwrap());
+        let all = uses_with_bits(&doc, &byte);
+        // First the byte itself: the decoder DECB in net 171.
+        assert_eq!(all[0].0, byte);
+        assert_eq!(all[0].1.net, 171);
+        // Then the bits, in bit order, each tagged with its own address.
+        let keys: Vec<String> = all
+            .iter()
+            .filter(|(k, _)| *k != byte)
+            .map(|(k, _)| key_text(k))
+            .collect();
+        assert!(keys.first().is_some_and(|k| k == "R20.0"));
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted, "grouped by bit");
+        let bit_uses: usize = (0..8)
+            .map(|b| {
+                doc.xref
+                    .uses_of(Address::bit(Area::new('R').unwrap(), 20, b))
+                    .len()
+            })
+            .sum();
+        assert_eq!(all.len(), doc.xref.uses(&byte).len() + bit_uses);
+
+        // A selected byte covers its bits, not other bytes' bits.
+        let bit = |s: &str| XrefKey::Address(s.parse().unwrap());
+        assert!(selects(Some(&byte), &bit("R20.3")));
+        assert!(!selects(Some(&byte), &bit("R21.3")));
+        assert!(!selects(Some(&bit("R20.3")), &byte));
+        assert!(selects(Some(&bit("R20.3")), &bit("R20.3")));
+    }
 }
