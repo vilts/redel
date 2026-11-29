@@ -9,11 +9,20 @@ use crate::export::Export;
 use crate::ladder_view::{self, LadderLayout, LadderState};
 use crate::save::{self, Notice};
 use crate::search::{self, SearchState};
-use crate::{alarms_view, checks_view, params_view, xref_view};
+use crate::{alarms_view, checks_view, compare_view, io_view, params_view, xref_view};
 use redel_core::XrefKey;
 
 /// A file picked or dropped, waiting to be decoded on the UI thread.
-type Pending = Arc<Mutex<Option<(String, Vec<u8>)>>>;
+type Pending = Arc<Mutex<Option<(Target, String, Vec<u8>)>>>;
+
+/// What a picked or dropped file is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    /// Open it (a ROM, or a parameter backup for the open ROM).
+    Main,
+    /// The ROM to compare the open one with.
+    Compare,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -24,7 +33,9 @@ enum Tab {
     Xref,
     Alarms,
     Params,
+    Io,
     Checks,
+    Compare,
     Search,
 }
 
@@ -53,6 +64,10 @@ pub struct ViewerApp {
     /// Checks tab: its state, and its findings once computed.
     checks: checks_view::ChecksState,
     findings: Option<checks_view::Findings>,
+    io: io_view::IoState,
+    /// A second ROM compared with the open one, and the Compare tab state.
+    compare: Option<compare_view::Comparison>,
+    compare_state: compare_view::CompareState,
     selection: Option<XrefKey>,
     /// Places to go back to (last is the most recent) and forward to.
     back: Vec<Place>,
@@ -80,6 +95,9 @@ impl ViewerApp {
             search: SearchState::default(),
             checks: checks_view::ChecksState::default(),
             findings: None,
+            io: io_view::IoState::default(),
+            compare: None,
+            compare_state: compare_view::CompareState::default(),
             selection: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -142,6 +160,9 @@ impl ViewerApp {
                 self.ladder_state = LadderState::default();
                 self.selection = None;
                 self.findings = None;
+                self.io.reset();
+                self.compare = None;
+                self.compare_state.reset();
                 self.back.clear();
                 self.forward.clear();
                 self.document = Some(doc);
@@ -152,12 +173,16 @@ impl ViewerApp {
     }
 
     /// Show the file dialog; the result arrives through `pending`.
-    fn pick_file(&self, ctx: &egui::Context) {
+    fn pick_file(&self, ctx: &egui::Context, target: Target) {
         let pending = self.pending.clone();
         let ctx = ctx.clone();
+        let title = match target {
+            Target::Main => "Open a PMC ROM or its parameter backup",
+            Target::Compare => "Open a ROM to compare with",
+        };
         let task = async move {
             let Some(file) = rfd::AsyncFileDialog::new()
-                .set_title("Open a PMC ROM or its parameter backup")
+                .set_title(title)
                 .pick_file()
                 .await
             else {
@@ -165,7 +190,7 @@ impl ViewerApp {
             };
             let bytes = file.read().await;
             if let Ok(mut slot) = pending.lock() {
-                *slot = Some((file.file_name(), bytes));
+                *slot = Some((target, file.file_name(), bytes));
             }
             ctx.request_repaint();
         };
@@ -182,10 +207,16 @@ impl ViewerApp {
             || "dropped file".to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
+        // Dropped on the Compare tab: the ROM to compare with.
+        let target = if self.tab == Tab::Compare && self.document.is_some() {
+            Target::Compare
+        } else {
+            Target::Main
+        };
 
         #[cfg(not(target_arch = "wasm32"))]
         match file.bytes() {
-            Ok(bytes) => self.open(name, &bytes),
+            Ok(bytes) => self.open_for(target, name, &bytes),
             Err(e) => self.error = Some(format!("Cannot read {name}: {e}")),
         }
 
@@ -196,7 +227,7 @@ impl ViewerApp {
             spawn(async move {
                 if let Ok(bytes) = file.bytes_async().await {
                     if let Ok(mut slot) = pending.lock() {
-                        *slot = Some((name, bytes));
+                        *slot = Some((target, name, bytes));
                     }
                     ctx.request_repaint();
                 }
@@ -206,8 +237,41 @@ impl ViewerApp {
 
     fn take_pending(&mut self) {
         let next = self.pending.lock().ok().and_then(|mut slot| slot.take());
-        if let Some((name, bytes)) = next {
-            self.open(name, &bytes);
+        if let Some((target, name, bytes)) = next {
+            self.open_for(target, name, &bytes);
+        }
+    }
+
+    fn open_for(&mut self, target: Target, name: String, bytes: &[u8]) {
+        match target {
+            Target::Main => self.open(name, bytes),
+            Target::Compare => self.open_compare(name, bytes),
+        }
+    }
+
+    /// Compare the open ROM with another one.
+    fn open_compare(&mut self, name: String, bytes: &[u8]) {
+        let Some(doc) = &self.document else {
+            self.error = Some("Open a ROM first, then the one to compare it with.".into());
+            return;
+        };
+        match Document::load(name, bytes) {
+            Ok(other) => {
+                self.compare = Some(compare_view::Comparison::new(doc, other));
+                self.compare_state.reset();
+                self.tab = Tab::Compare;
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Compare with a file given at start (native command line).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_compare_initial(&mut self, name: String, bytes: Result<Vec<u8>, String>) {
+        match bytes {
+            Ok(bytes) => self.open_compare(name, &bytes),
+            Err(e) => self.error = Some(format!("Cannot read {name}: {e}")),
         }
     }
 
@@ -276,7 +340,7 @@ impl ViewerApp {
         let mut nav = None;
         ui.horizontal(|ui| {
             if ui.button("Open…").clicked() {
-                self.pick_file(ui.ctx());
+                self.pick_file(ui.ctx(), Target::Main);
             }
             ui.separator();
             if self.document.is_some() {
@@ -304,7 +368,9 @@ impl ViewerApp {
                 ui.selectable_value(&mut self.tab, Tab::Xref, "Cross-reference");
                 ui.selectable_value(&mut self.tab, Tab::Alarms, "Alarms");
                 ui.selectable_value(&mut self.tab, Tab::Params, "Parameters");
+                ui.selectable_value(&mut self.tab, Tab::Io, "I/O");
                 ui.selectable_value(&mut self.tab, Tab::Checks, "Checks");
+                ui.selectable_value(&mut self.tab, Tab::Compare, "Compare");
                 ui.selectable_value(&mut self.tab, Tab::Search, "Search");
                 ui.separator();
                 ui.menu_button("Export", |ui| {
@@ -395,6 +461,7 @@ impl eframe::App for ViewerApp {
             });
         }
 
+        let mut compare_action = None;
         egui::CentralPanel::default().show(ui, |ui| match &self.document {
             None => welcome(ui),
             Some(doc) => match self.tab {
@@ -410,7 +477,7 @@ impl eframe::App for ViewerApp {
                         );
                     }
                 }
-                Tab::Xref | Tab::Alarms | Tab::Params | Tab::Checks => {
+                Tab::Xref | Tab::Alarms | Tab::Params | Tab::Io | Tab::Checks => {
                     let jump = match self.tab {
                         Tab::Xref => {
                             xref_view::show(ui, doc, &mut self.xref_filter, &mut self.selection)
@@ -419,6 +486,7 @@ impl eframe::App for ViewerApp {
                             alarms_view::show(ui, doc, &mut self.alarm_filter, &mut self.selection)
                         }
                         Tab::Params => params_view::show(ui, doc, &mut self.selection),
+                        Tab::Io => io_view::show(ui, doc, &mut self.io, &mut self.selection),
                         _ => {
                             let findings = self
                                 .findings
@@ -450,8 +518,33 @@ impl eframe::App for ViewerApp {
                 }
                 Tab::Listing => listing_view(ui, doc),
                 Tab::Symbols => symbols_view(ui, doc, &mut self.symbol_filter),
+                Tab::Compare => {
+                    if let Some(layout) = &self.ladder {
+                        compare_action = compare_view::show(
+                            ui,
+                            doc,
+                            layout,
+                            self.compare.as_ref(),
+                            &mut self.compare_state,
+                        );
+                    }
+                }
             },
         });
+        match compare_action {
+            Some(compare_view::Action::Open) => self.pick_file(&ctx, Target::Compare),
+            Some(compare_view::Action::Close) => {
+                self.compare = None;
+                self.compare_state.reset();
+            }
+            Some(compare_view::Action::ShowNet(net)) => {
+                if let Some(layout) = &self.ladder {
+                    self.tab = Tab::Ladder;
+                    self.ladder_state.jump(layout, net);
+                }
+            }
+            None => {}
+        }
 
         self.record(before, moved);
     }

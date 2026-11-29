@@ -14,15 +14,17 @@ It runs in the browser (Rust compiled to WebAssembly) or as a desktop program. T
 - **Where is it set**: double-click a contact to jump to the coil that writes it; right-click for every coil, or for the function instructions that may write it when no coil does.
 - **PMC parameters**: open the parameter backup punched out from the control (`N60000 P…` lines) next to the ROM to see timer presets in the ladder, keep relays and the data table.
 - **Checks**: bits read but never written, coils written in several places, unused symbols and addresses without a symbol.
+- **I/O list**: every input (X) and output (Y) with symbol, comment and the nets using it; export as CSV or a printable PDF.
+- **Compare**: open a second version of the ROM to see which nets changed, were added or removed, both versions of a changed net side by side, and symbol and title differences.
 - **Navigation**: back/forward (Alt+Left/Right, mouse side buttons), a minimap of the whole ladder, find in the ladder.
-- **Export**: ladder diagram as PDF (A4), listing as text, symbols, cross-reference and alarms as CSV.
+- **Export**: ladder diagram as PDF (A4), listing as text, symbols, cross-reference, alarms and I/O list as CSV, I/O list as PDF.
 
 Accepted files: ROM writer card-record files (80-byte records), Motorola S-record files punched out from the control, and raw ROM images; and, once a ROM is open, a PMC parameter backup in tape format.
 
 ## Use it
 
 - **Browser:** open the published page and drop a ROM file onto it, or click **Open…**.
-- **Desktop:** `cargo run --release -p redel-viewer -- <rom file> [parameter file] [--net N]`
+- **Desktop:** `cargo run --release -p redel-viewer -- <rom file> [parameter file] [--net N] [--compare <other rom>]`
 
 ## Build
 

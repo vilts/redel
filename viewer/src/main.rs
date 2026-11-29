@@ -3,9 +3,11 @@
 mod alarms_view;
 mod app;
 mod checks_view;
+mod compare_view;
 mod document;
 mod export;
 mod fonts;
+mod io_view;
 mod ladder_view;
 mod minimap;
 mod params_view;
@@ -15,31 +17,34 @@ mod search;
 mod trace;
 mod xref_view;
 
-/// Native: `redel [rom] [parameter file] [--net N]` opens the files at
-/// start (the ROM, and a PMC parameter backup), optionally at net N.
+/// Native: `redel [rom] [parameter file] [--net N] [--compare other-rom]`
+/// opens the files at start (the ROM, and a PMC parameter backup),
+/// optionally at net N, and compares the ROM with another one.
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     env_logger::init();
     let mut paths = Vec::new();
     let mut net = None;
+    let mut compare = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--net" {
             net = args.next().and_then(|n| n.to_str()?.parse::<u32>().ok());
+        } else if arg == "--compare" {
+            compare = args.next().map(std::path::PathBuf::from);
         } else {
             paths.push(std::path::PathBuf::from(arg));
         }
     }
-    let initial: Vec<_> = paths
-        .into_iter()
-        .map(|path| {
-            let name = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            );
-            (name, std::fs::read(&path).map_err(|e| e.to_string()))
-        })
-        .collect();
+    let read = |path: std::path::PathBuf| {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        (name, std::fs::read(&path).map_err(|e| e.to_string()))
+    };
+    let initial: Vec<_> = paths.into_iter().map(read).collect();
+    let compare = compare.map(read);
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -53,6 +58,9 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             let mut app = app::ViewerApp::new(cc);
             app.open_initial(initial, net);
+            if let Some((name, bytes)) = compare {
+                app.open_compare_initial(name, bytes);
+            }
             Ok(Box::new(app))
         }),
     )

@@ -4,6 +4,7 @@
 
 pub mod address;
 pub mod checks;
+pub mod diff;
 pub mod layout;
 pub mod program;
 pub mod rung;

@@ -7,8 +7,10 @@ use redel_core::layout::{CellKind, FUNCTION_LINES_PER_ROW};
 use redel_core::{Diagram, Op, Param, Rung, UseKind, XrefKey};
 
 use crate::document::Document;
+use crate::io_view::{io_rows, io_text};
 use crate::pdf::{self, Align, Font, Pdf};
 use crate::xref_view::key_text;
+use fanuc_pmc::areas::Io;
 
 /// One export the user can pick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,15 +20,19 @@ pub enum Export {
     SymbolsCsv,
     CrossReferenceCsv,
     AlarmsCsv,
+    IoCsv,
+    IoPdf,
 }
 
 impl Export {
-    pub const ALL: [Export; 5] = [
+    pub const ALL: [Export; 7] = [
         Export::LadderPdf,
         Export::ListingText,
         Export::SymbolsCsv,
         Export::CrossReferenceCsv,
         Export::AlarmsCsv,
+        Export::IoCsv,
+        Export::IoPdf,
     ];
 
     pub fn label(self) -> &'static str {
@@ -36,6 +42,8 @@ impl Export {
             Export::SymbolsCsv => "Symbols (CSV)",
             Export::CrossReferenceCsv => "Cross-reference (CSV)",
             Export::AlarmsCsv => "Alarm messages (CSV)",
+            Export::IoCsv => "I/O list (CSV)",
+            Export::IoPdf => "I/O list (PDF, printable)",
         }
     }
 
@@ -48,6 +56,8 @@ impl Export {
             Export::SymbolsCsv => "symbols.csv",
             Export::CrossReferenceCsv => "xref.csv",
             Export::AlarmsCsv => "alarms.csv",
+            Export::IoCsv => "io.csv",
+            Export::IoPdf => "io.pdf",
         };
         format!("{stem}_{suffix}")
     }
@@ -59,6 +69,8 @@ impl Export {
             Export::SymbolsCsv => symbols_csv(doc).into_bytes(),
             Export::CrossReferenceCsv => xref_csv(doc).into_bytes(),
             Export::AlarmsCsv => alarms_csv(doc).into_bytes(),
+            Export::IoCsv => io_csv(doc).into_bytes(),
+            Export::IoPdf => io_pdf(doc),
         }
     }
 }
@@ -76,6 +88,146 @@ fn row(out: &mut String, fields: &[&str]) {
     let line: Vec<String> = fields.iter().map(|f| field(f)).collect();
     out.push_str(&line.join(","));
     out.push_str("\r\n");
+}
+
+/// Net numbers as plain text: `1 4 12`.
+fn net_list(nets: &[u32]) -> String {
+    nets.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Inputs and outputs with symbol, comment and the nets using them.
+pub fn io_csv(doc: &Document) -> String {
+    let mut out = String::new();
+    row(
+        &mut out,
+        &["address", "type", "symbol", "comment", "uses", "nets"],
+    );
+    for r in io_rows(doc) {
+        row(
+            &mut out,
+            &[
+                &r.address.to_string(),
+                io_text(r.io),
+                &r.name,
+                &r.comment,
+                &r.uses.to_string(),
+                &net_list(&r.nets),
+            ],
+        );
+    }
+    out
+}
+
+/// Cut `text` to `chars` characters, marking the cut with `~`.
+fn fit(text: &str, chars: usize) -> String {
+    if text.chars().count() <= chars {
+        text.to_string()
+    } else {
+        let mut s: String = text.chars().take(chars.saturating_sub(1)).collect();
+        s.push('~');
+        s
+    }
+}
+
+/// As many net numbers as fit in `chars` characters, then `+N` for the
+/// ones left out.
+fn fit_nets(nets: &[u32], chars: usize) -> String {
+    let all = net_list(nets);
+    if all.len() <= chars {
+        return all;
+    }
+    let mut out = String::new();
+    for (i, n) in nets.iter().enumerate() {
+        let rest = format!(" +{}", nets.len() - i);
+        let next = if out.is_empty() {
+            n.to_string()
+        } else {
+            format!("{out} {n}")
+        };
+        if next.len() + format!(" +{}", nets.len() - i - 1).len() > chars {
+            out.push_str(&rest);
+            return out;
+        }
+        out = next;
+    }
+    out
+}
+
+/// The I/O list on portrait A4 pages, inputs first, for printing.
+pub fn io_pdf(doc: &Document) -> Vec<u8> {
+    const SIZE: f32 = 7.5;
+    const ROW: f32 = 11.0;
+    let mut pdf = Pdf::new(pdf::A4_SHORT, pdf::A4_LONG);
+    let rows = io_rows(doc);
+    let char_w = pdf::text_width("0", SIZE);
+    // Column x positions and widths in characters.
+    let cols: [(f32, &str, usize); 5] = [
+        (MARGIN, "Address", 9),
+        (MARGIN + 48.0, "Type", 6),
+        (MARGIN + 84.0, "Symbol", 8),
+        (MARGIN + 128.0, "Comment", 44),
+        (MARGIN + 330.0, "Nets", 0),
+    ];
+    let nets_chars = ((pdf.width() - MARGIN - cols[4].0) / char_w) as usize;
+    let bottom = pdf.height() - MARGIN;
+    for io in [Io::Input, Io::Output] {
+        let title = match io {
+            Io::Input => "Inputs (X)",
+            Io::Output => "Outputs (Y)",
+        };
+        // Each list starts on a new page.
+        let mut y = f32::INFINITY;
+        for r in rows.iter().filter(|r| r.io == io) {
+            if y + ROW > bottom {
+                pdf.new_page();
+                let page = pdf.page_count();
+                pdf.text(
+                    MARGIN,
+                    MARGIN,
+                    7.0,
+                    Font::Regular,
+                    Align::Left,
+                    &doc.file_name,
+                );
+                pdf.text(
+                    pdf.width() - MARGIN - 40.0,
+                    MARGIN,
+                    7.0,
+                    Font::Regular,
+                    Align::Left,
+                    &format!("page {page}"),
+                );
+                pdf.text(MARGIN, MARGIN + 14.0, 11.0, Font::Bold, Align::Left, title);
+                y = MARGIN + 34.0;
+                for (x, head, _) in cols {
+                    pdf.text(x, y, SIZE, Font::Bold, Align::Left, head);
+                }
+                y += ROW;
+                pdf.line(MARGIN, y - 2.0, pdf.width() - MARGIN, y - 2.0, 0.4);
+                y += 2.0;
+            }
+            let nets = if r.nets.is_empty() {
+                "not used".to_string()
+            } else {
+                fit_nets(&r.nets, nets_chars)
+            };
+            let cells = [
+                r.address.to_string(),
+                io_text(r.io).to_string(),
+                fit(&r.name, cols[2].2),
+                fit(&r.comment, cols[3].2),
+                nets,
+            ];
+            for ((x, _, _), text) in cols.iter().zip(&cells) {
+                pdf.text(*x, y, SIZE, Font::Regular, Align::Left, text);
+            }
+            y += ROW;
+        }
+    }
+    pdf.finish(&format!("{} I/O list", doc.file_name))
 }
 
 pub fn symbols_csv(doc: &Document) -> String {
@@ -520,6 +672,15 @@ mod tests {
             .count();
         assert_eq!(step_lines, instructions);
         assert!(text.contains("\nN00564\n"));
+    }
+
+    #[test]
+    fn long_net_lists_say_how_many_are_left_out() {
+        let nets = [141, 142, 158, 384, 430];
+        assert_eq!(fit_nets(&nets, 40), "141 142 158 384 430");
+        assert_eq!(fit_nets(&nets, 14), "141 142 158 +2");
+        assert_eq!(fit_nets(&nets, 13), "141 142 +3");
+        assert_eq!(fit_nets(&[], 10), "");
     }
 
     #[test]

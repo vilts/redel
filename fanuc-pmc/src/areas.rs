@@ -36,6 +36,22 @@ pub fn set_outside_ladder(a: Address) -> bool {
     }
 }
 
+/// Direction of a machine I/O signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Io {
+    Input,
+    Output,
+}
+
+/// Whether `a` is a machine input (X) or output (Y).
+pub fn io(a: Address) -> Option<Io> {
+    match a.area.letter() {
+        'X' => Some(Io::Input),
+        'Y' => Some(Io::Output),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,5 +67,8 @@ mod tests {
         assert_eq!(describe(a("Q1.0")), None);
         assert!(set_outside_ladder(a("F1.0")) && set_outside_ladder(a("R9000.1")));
         assert!(!set_outside_ladder(a("R70.0")));
+        assert_eq!(io(a("X1008.4")), Some(Io::Input));
+        assert_eq!(io(a("Y1002.3")), Some(Io::Output));
+        assert_eq!(io(a("R0.0")), None);
     }
 }

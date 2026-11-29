@@ -476,6 +476,46 @@ pub fn show(
     });
 }
 
+/// Draw net `number` of `layout` on its own, rails included, with
+/// tooltips but no selection (the Compare tab's side-by-side view).
+pub fn show_net(ui: &mut egui::Ui, doc: &Document, layout: &LadderLayout, number: u32) {
+    let Some(net) = layout.net(number) else {
+        ui.weak(format!("Net {number} not found"));
+        return;
+    };
+    let size = vec2(
+        MARGIN + layout.rail_width + COMMENT_WIDTH,
+        net.height - GAP / 2.0,
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter_at(rect);
+    let style = Style::new(ui);
+    let height = net.height - GAP;
+    for x in [
+        rect.left() + MARGIN,
+        rect.left() + MARGIN + layout.rail_width,
+    ] {
+        painter.line_segment(
+            [pos2(x, rect.top()), pos2(x, rect.top() + height)],
+            style.rail,
+        );
+    }
+    let ctx = Paint {
+        p: &painter,
+        s: &style,
+        doc,
+        pointer: response.hover_pos(),
+        selected: None,
+        find: "",
+        current: None,
+        hovered_net: None,
+        rail_width: layout.rail_width,
+    };
+    if let Some(key) = paint_net(&ctx, net, rect.min) {
+        response.on_hover_ui_at_pointer(|ui| xref_view::key_summary(ui, doc, &key));
+    }
+}
+
 /// What every paint call needs.
 struct Paint<'a> {
     p: &'a egui::Painter,
