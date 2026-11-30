@@ -185,4 +185,14 @@ fn parameter_backup_matches_the_ladder() {
         "{unused} of {} presets unused",
         preset.len()
     );
+
+    // Presets as the control's timer screen shows them.
+    for line in expected().unwrap_or_default() {
+        if let [kind, n, shown] = line.as_slice() {
+            if kind == "timer" {
+                let t = params.timer(n.parse().unwrap()).unwrap();
+                assert_eq!(&t.describe(), shown, "TMR {n}");
+            }
+        }
+    }
 }

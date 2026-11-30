@@ -24,7 +24,7 @@ pub fn describe(a: Address) -> Option<&'static str> {
         'P' => "subprogram",
         'L' => "label",
         // 30i-series classes not identified yet (series30i::PLACEHOLDER_AREAS).
-        'B' | 'H' | 'J' | 'Q' | 'U' => "area not identified yet (placeholder letter)",
+        'B' | 'H' | 'J' | 'U' => "area not identified yet (placeholder letter)",
         _ => return None,
     })
 }
@@ -35,8 +35,6 @@ pub fn describe(a: Address) -> Option<&'static str> {
 pub fn set_outside_ladder(a: Address) -> bool {
     match a.area.letter() {
         'X' | 'F' | 'K' | 'D' | 'T' | 'C' => true,
-        // 30i-series placeholder the ladder only reads: likely system relays.
-        'Q' => true,
         'R' => a.byte >= SYSTEM_RELAYS,
         _ => false,
     }

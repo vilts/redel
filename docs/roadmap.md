@@ -9,15 +9,15 @@ The 30i-series support was worked out without a mnemonic listing, so a few
 points are inferred (see `docs/31i-pmc-format.md`). Each can be settled on the
 CNC's PMC maintenance screens, which are read-only:
 
-- **Timer unit.** redel reads every 30i timer preset as 8 ms steps. Compare a
-  few presets on the PMC timer screen with the Parameters tab; if they are
-  six times longer on the control, timers above 8 count in 48 ms as on RB2.
-- **Keep relays and data table.** Compare a couple of K bytes (one below K100,
-  one from K900) and a few D values with the Parameters tab.
-- **Placeholder areas.** Search a symbol of class 0xA0 (shown as U) and one of
-  class 0x30 (shown as Q) on the signal-status screen, and note which address
-  the control shows. Then look for candidates for H, J and B, which have no
-  symbols.
+- **Timer precision.** Timer units are checked (48 ms for timers 1–8, 8 ms
+  above). A timer with a non-zero precision setting (ACC on the timer screen
+  other than 48 or 8) needs its unit read off the screen.
+- **Data table and high keep relays.** K0–K27 match the keep-relay screen;
+  still compare one K byte from K900 and a few D values.
+- **Placeholder areas.** Search a symbol of class 0xA0 (shown as U) on the
+  signal-status screen and note which address the control shows. H, J and B
+  have no symbols to search for. (Class 0x30 is the system relays from
+  R9000, checked.)
 - **Subprograms and labels.** Compare P and L numbers with the control's
   subprogram list.
 - **Function names.** Compare a few functional instructions (DECB, COMPB,

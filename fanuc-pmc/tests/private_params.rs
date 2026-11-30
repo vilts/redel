@@ -36,10 +36,10 @@ fn timer_presets_belong_to_the_ladders_timers() {
     let zero: Vec<u32> = used.difference(&set).copied().collect();
     assert_eq!(zero, [10, 19]);
 
-    // Units: the values are whole numbers of 8 ms (timers 1-8) or 48 ms
-    // steps giving round times, e.g. timer 9 = 1250 x 48 ms = 60 s.
-    assert_eq!(params.timer(9).unwrap().millis(), 60_000);
-    assert_eq!(params.timer(6).unwrap().millis(), 3_000);
+    // Units: 48 ms steps for timers 1-8, 8 ms for the others, as on the
+    // 31i-A timer screen; e.g. timer 9 = 1250 x 8 ms = 10 s.
+    assert_eq!(params.timer(9).unwrap().millis(), Some(10_000));
+    assert_eq!(params.timer(6).unwrap().millis(), Some(18_000));
 }
 
 #[test]

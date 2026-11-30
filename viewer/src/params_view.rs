@@ -2,7 +2,7 @@
 //! a PMC parameter backup opened alongside the ROM.
 
 use eframe::egui;
-use fanuc_pmc::params::{DataType, Numbering, format_millis};
+use fanuc_pmc::params::DataType;
 use redel_core::{Address, Area, XrefKey};
 
 use crate::document::Document;
@@ -46,12 +46,7 @@ pub fn show(
             egui::CollapsingHeader::new(format!("Timers ({})", params.count('T')))
                 .default_open(true)
                 .show(ui, |ui| {
-                    ui.weak(match params.numbering {
-                        Numbering::Rb => {
-                            "Units inferred: timers 1-8 count 8 ms steps, the others 48 ms."
-                        }
-                        Numbering::Series30i => "Units inferred: every timer counts 8 ms steps.",
-                    });
+                    ui.weak("Timers 1-8 count 48 ms steps, the others 8 ms.");
                     egui::Grid::new("timers")
                         .striped(true)
                         .num_columns(4)
@@ -68,8 +63,11 @@ pub fn show(
                                 };
                                 let uses = doc.xref.uses(&key).len();
                                 pick(ui, format!("TMR {n}"), key);
-                                ui.monospace(format_millis(t.millis()));
-                                ui.monospace(format!("{} × {} ms", t.raw, t.unit_ms));
+                                ui.monospace(t.describe());
+                                ui.monospace(match t.unit_ms {
+                                    Some(unit) => format!("{} × {unit} ms", t.raw),
+                                    None => t.raw.to_string(),
+                                });
                                 ui.monospace(if uses == 0 {
                                     "unused".to_string()
                                 } else {

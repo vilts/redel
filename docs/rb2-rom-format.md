@@ -308,10 +308,12 @@ by a space). Read by `fanuc-pmc::params`.
 | 63002 + 8g | Group g: +0 flags (binary digits), +1 type (0 byte, 1 word, 2 double word), +2 length in bytes, +4 start address. | **Verified**: the 10 groups lie back to back from D0 (start + length = next start). |
 | 64000 + byte | Data-table values, one entry per value, as wide as its group's type. | **Verified**: every entry follows the previous one by the data width or starts a group (e.g. D10, D14, … in the double-word group). |
 
-Timer units: the stored value counts steps, **8 ms for timers 1–8 and
-48 ms for the others** (inferred). The values give round times only in
-these units: 1250 × 48 ms = 60 s, 125 × 48 ms = 6 s, 375 × 8 ms = 3 s,
-and 12, 25, 37 are 0.6 s, 1.2 s, 1.8 s divided by 48 ms and rounded down.
+Timer units: the stored value counts steps, **48 ms for timers 1–8 and
+8 ms for the others**. This is the rule a 31i-A's PMC timer screen shows
+(`docs/31i-pmc-format.md`); it is not checked on an RB control, but the
+backup fits it: 25000 × 48 ms = 20 min, 375 × 48 ms = 18 s, 1250 × 8 ms =
+10 s, 125 × 8 ms = 1 s, and 12, 25, 37 are 0.1 s, 0.2 s, 0.3 s divided by
+8 ms and rounded down. (An earlier reading had the two units swapped.)
 
 ## Printout format (test oracle)
 

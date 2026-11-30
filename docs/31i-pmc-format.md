@@ -44,7 +44,8 @@ program number and edition.
 | Symbol address encoding (R / X / Y / A / K) | Solved, checked on the control's screen | High |
 | Symbol address encoding (P, L) | Inferred from use (SP/CALL operands, label records) | Medium |
 | Symbol address encoding (second I/O channel X200/Y200) | Solved, checked on the control's screen | High |
-| Other address classes (0x30, 0x40, 0x70, 0x80, 0xA0) | Open; shown with placeholder letters | Low |
+| Symbol address encoding (system relays R9000+, class 0x30) | Solved, checked on the control's screen | High |
+| Other address classes (0x40, 0x70, 0x80, 0xA0) | Open; shown with placeholder letters | Low |
 | Ladder code | Solved: all 33 893 words decode; 3 633 nets all replay as rungs | High |
 | Functional instruction names | 30 functions; layouts fit every use, names by SUB number | Medium |
 | PMC parameter tape file | Solved: plain `N6xxxxx Pnnn`; area map below | High |
@@ -199,10 +200,10 @@ The other classes, checked against the control's PMC SIGNAL STATUS screen
 | `0x0038` | 8 | L (inferred) | `lo` (byte) | label-like names; record type 0xFE |
 | `0x00e0` | 174 | Y200 then X200 | as `0x00d0`, from byte 200 | second I/O channel; two bytes each of X200 and Y200 on screen |
 | `0x00a0` | 53 | placeholder U | `lo` | settings-like bits; data-table style in SUB operands |
-| `0x0030` | 1 | placeholder Q | `lo` | PMC status bit; only ever read |
+| `0x0030` | 1 | R9000 on (system relays) | `lo + 9000*8` | the one symbol shows at R9015.1 on screen |
 | `0x0040`, `0x0070`, `0x0080` | 0 | placeholders H, J, B | `lo` | only in the ladder |
 
-The placeholder letters (B H J Q U) are used by no FANUC area; redel lists
+The placeholder letters (B H J U) are used by no FANUC area; redel lists
 them on the Info tab so they are never taken for real addresses.
 
 So output-side areas come first and input-side areas follow (G before F, Y before
@@ -313,7 +314,7 @@ with the RB2 reader (`fanuc-pmc/src/params.rs`).
 | N range | Area | Records | Notes |
 | --- | --- | --- | --- |
 | 600000–600498 | T, timer presets | 250 | 2 bytes per timer, timer n at T 2(n−1) |
-| 609000–609498 | T9000… | 250 | all zero; not read (timer precision?) |
+| 609000–609498 | timer precision | 250 | one setting per timer at 9000 + 2(n−1); 0 = default unit (all zero here) |
 | 610000–610398 | C, counters | 200 | preset and current value, 2 bytes each |
 | 615000–615198 | C5000… | 100 | all zero; not read |
 | 620000–620099, 620900–620999 | K0–K99, K900–K999 | 200 | 8 binary digits, bit 7 first |
@@ -324,20 +325,20 @@ with the RB2 reader (`fanuc-pmc/src/params.rs`).
 Checks against the ladder (verified): 55 of the 56 non-zero timer presets
 belong to a timer the ladder runs with TMR, and every CTR counter has a preset.
 
-**Timer unit (inferred): 8 ms for every timer.** Most presets are multiples of
-125, i.e. whole seconds at 8 ms, also on timers above 8; the rest read as round
-settings (tenths of a second) divided by 8 and rounded. Read with the RB2 rule
-(48 ms from timer 9), those timers would get odd times such as 1.632 s or
-0.624 s. Confirm on the CNC's PMC timer screen.
+**Timer unit (verified): 48 ms for timers 1–8, 8 ms for the others.** The
+CNC's PMC timer screen shows each timer's preset in milliseconds with its
+accuracy (ACC column): 48 for timers 1–8, 8 from timer 9, with every precision
+setting 0. The presets it shows are the backup's values times those steps.
+A non-zero precision setting selects another unit; redel does not know those
+units yet and shows such a timer's raw value.
 
 ## Next steps
 
-1. Identify the placeholder classes on the CNC's signal-status screen by
-   searching one symbol from each. Candidates: D or E for 0xA0, system relays
-   for 0x30.
+1. Identify class 0xA0 on the CNC's signal-status screen by searching one of
+   its symbols (D or E are candidates).
 2. Confirm P and L numbering (byte = bit number / 8) against the control's
    subprogram list.
-3. Confirm the 8 ms timer unit on the CNC's PMC timer screen, and what the
-   T9000, C5000 and N69xxxx blocks hold.
+3. The units of non-zero timer precision settings, and what the C5000 and
+   N69xxxx blocks hold.
 4. Meaning of the header bit 29 and of bits 16–23 of the fixed-length
    functional instructions.

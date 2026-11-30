@@ -4,9 +4,9 @@
 //!
 //! 30i-series backups (e.g. `PMC1_PRM.000`, headed `(PMC=31I-A,…)`) use the
 //! same blocks ten times wider: `N600000` + T byte, `N610000` + C byte, and
-//! so on, which reach K900 and D9999. The T9000 and C5000 blocks (all zero
-//! in the reference backup; timer precision and similar settings) and the
-//! `N69xxxx` block are not read.
+//! so on, which reach K900 and D9999. They add a timer precision block
+//! (`N609000` + 2(n−1), one setting per timer, 0 = the default unit); the
+//! C5000 block and the `N69xxxx` block are not read.
 //!
 //! Layout (see docs/rb2-rom-format.md for what is verified):
 //!
@@ -70,12 +70,25 @@ pub struct Stored {
 pub struct TimerPreset {
     /// The value as stored, in units of `unit_ms`.
     pub raw: i64,
-    pub unit_ms: u32,
+    /// Step in milliseconds; `None` when the timer has a precision
+    /// setting other than the default, whose unit is not known yet.
+    pub unit_ms: Option<u32>,
+    /// The timer's precision setting (30i series; 0 = default unit).
+    pub precision: i64,
 }
 
 impl TimerPreset {
-    pub fn millis(self) -> i64 {
-        self.raw * i64::from(self.unit_ms)
+    pub fn millis(self) -> Option<i64> {
+        Some(self.raw * i64::from(self.unit_ms?))
+    }
+
+    /// The preset as text: `1.2 s`, or the raw value when its unit is not
+    /// known.
+    pub fn describe(self) -> String {
+        match self.millis() {
+            Some(ms) => format_millis(ms),
+            None => format!("{} (precision setting {})", self.raw, self.precision),
+        }
     }
 }
 
@@ -96,17 +109,16 @@ pub struct PmcParams {
     /// Values by area letter and byte address (T, C, K and D).
     values: BTreeMap<(char, u32), Stored>,
     pub data_groups: Vec<DataGroup>,
+    /// Non-zero timer precision settings by timer number (30i series).
+    precision: BTreeMap<u32, i64>,
 }
 
-/// Step of TMR timer `timer` in milliseconds. PMC-RB: timers 1–8 count in
-/// 8 ms, the others in 48 ms (inferred). 30i series: all in 8 ms (inferred
-/// from a 31i-A backup, where only 8 ms makes the presets round times,
-/// also on timers above 8).
-pub fn timer_unit_ms(numbering: Numbering, timer: u32) -> u32 {
-    match numbering {
-        Numbering::Rb if timer > 8 => 48,
-        _ => 8,
-    }
+/// Default step of TMR timer `timer` in milliseconds: 48 ms for timers 1–8,
+/// 8 ms for the others. Checked on a 31i-A's PMC timer screen (its ACC
+/// column); the PMC-RB backup's presets give round times the same way
+/// (e.g. 12 and 37 steps of 8 ms are 0.1 s and 0.3 s rounded down).
+pub fn timer_unit_ms(timer: u32) -> u32 {
+    if timer <= 8 { 48 } else { 8 }
 }
 
 impl PmcParams {
@@ -193,9 +205,17 @@ impl PmcParams {
         }
 
         let mut values = BTreeMap::new();
+        let mut precision = BTreeMap::new();
         for (n, block, byte, p) in &lines {
             let byte = *byte;
             let (area, byte, stored) = match block {
+                60 if numbering == Numbering::Series30i && byte >= 9000 => {
+                    let setting = number(*n, p)?;
+                    if setting != 0 && byte % 2 == 0 {
+                        precision.insert((byte - 9000) / 2 + 1, setting);
+                    }
+                    continue;
+                }
                 60 | 61 if byte >= 5000 => continue,
                 60 => (
                     'T',
@@ -243,6 +263,7 @@ impl PmcParams {
             numbering,
             values,
             data_groups,
+            precision,
         })
     }
 
@@ -261,9 +282,11 @@ impl PmcParams {
     pub fn timer(&self, n: u32) -> Option<TimerPreset> {
         let byte = 2 * n.checked_sub(1)?;
         let raw = self.value('T', byte)?.value;
+        let precision = self.precision.get(&n).copied().unwrap_or(0);
         Some(TimerPreset {
             raw,
-            unit_ms: timer_unit_ms(self.numbering, n),
+            unit_ms: (precision == 0).then(|| timer_unit_ms(n)),
+            precision,
         })
     }
 
@@ -313,9 +336,9 @@ mod tests {
     #[test]
     fn reads_every_section() {
         let p = PmcParams::parse(SAMPLE.as_bytes()).unwrap();
-        // Timer 1 counts in 8 ms, timer 9 in 48 ms.
-        assert_eq!(p.timer(1).unwrap().millis(), 200_000);
-        assert_eq!(p.timer(9).unwrap().millis(), 60_000);
+        // Timer 1 counts in 48 ms, timer 9 in 8 ms.
+        assert_eq!(p.timer(1).unwrap().millis(), Some(1_200_000));
+        assert_eq!(p.timer(9).unwrap().millis(), Some(10_000));
         assert_eq!(p.timer(2).unwrap().raw, 0);
         assert_eq!(p.timer(3), None);
         assert_eq!(p.counter(1), Some((5, 3)));
@@ -338,8 +361,8 @@ mod tests {
     }
 
     /// The 30i-series numbering: the same blocks ten times wider.
-    const SAMPLE_30I: &str = "%\n(PMC=31I-A,MSID=1)\nN600000 P1000\nN600002 P0\n\
-        N609000 P0\nN610000 P20\nN610002 P7\nN620003 P00000110\n\
+    const SAMPLE_30I: &str = "%\n(PMC=31I-A,MSID=1)\nN600000 P1000\nN600002 P0\nN600016 P50\n\
+        N609000 P0\nN609016 P3\nN610000 P20\nN610002 P7\nN620003 P00000110\n\
         N620905 P10000000\nN630000 P1\nN630002 P00000000\nN630003 P0\n\
         N630004 P10000\nN630006 P0\nN640000 P42\nN649999 P-3\nN695000 P5\n%\n";
 
@@ -347,9 +370,14 @@ mod tests {
     fn reads_30i_numbering() {
         let p = PmcParams::parse(SAMPLE_30I.as_bytes()).unwrap();
         assert_eq!(p.numbering, Numbering::Series30i);
-        assert_eq!(p.timer(1).unwrap().millis(), 8_000);
-        assert_eq!(timer_unit_ms(Numbering::Series30i, 20), 8);
-        assert_eq!(timer_unit_ms(Numbering::Rb, 20), 48);
+        assert_eq!(p.timer(1).unwrap().millis(), Some(48_000));
+        assert_eq!(p.timer(1).unwrap().describe(), "48 s");
+        // Timer 9 has a precision setting: its unit is not known.
+        let t9 = p.timer(9).unwrap();
+        assert_eq!((t9.unit_ms, t9.precision), (None, 3));
+        assert_eq!(t9.describe(), "50 (precision setting 3)");
+        assert_eq!(timer_unit_ms(8), 48);
+        assert_eq!(timer_unit_ms(9), 8);
         assert_eq!(p.counter(1), Some((20, 7)));
         assert_eq!(p.bit('K', 3, 1), Some(true));
         assert_eq!(p.bit('K', 3, 2), Some(true));
@@ -370,8 +398,8 @@ mod tests {
                 bytes: 1
             })
         );
-        // T9000 and the N69xxxx block are not read.
-        assert_eq!(p.count('T'), 2);
+        // The precision block is not a preset; N69xxxx is not read.
+        assert_eq!(p.count('T'), 3);
         assert_eq!(p.count('D'), 2);
     }
 

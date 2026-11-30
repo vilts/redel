@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use fanuc_pmc::ladder::{mnemonic, numbered_resource};
-use fanuc_pmc::params::{PmcParams, format_millis};
+use fanuc_pmc::params::PmcParams;
 use fanuc_pmc::rom::{self, Rom};
 use redel_core::{Address, CrossReference, FunctionCall, Op, Param, XrefKey};
 
@@ -93,7 +93,7 @@ impl Document {
     /// Preset of timer `n` from the parameter backup, e.g. `1.2 s`.
     pub fn timer_preset(&self, n: u32) -> Option<String> {
         let (_, params) = self.params.as_ref()?;
-        params.timer(n).map(|t| format_millis(t.millis()))
+        params.timer(n).map(|t| t.describe())
     }
 
     /// Parameter-backup value for parameter `index` of a functional

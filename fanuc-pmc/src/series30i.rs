@@ -13,8 +13,9 @@
 //!   the comment in the byte-reversed comment block.
 //!
 //! An address is a class in its upper 16 bits and a bit number in its
-//! lower 16 bits. G, F, X, Y, R, A and K were checked against the CNC's
-//! PMC signal-status screen (X/Y in two I/O channels); P and L are
+//! lower 16 bits. G, F, X, Y, R (also the system relays from R9000), A and
+//! K were checked against the CNC's PMC signal-status screen (X/Y in two
+//! I/O channels); P and L are
 //! inferred; the rest get
 //! [`PLACEHOLDER_AREAS`]. See `docs/31i-pmc-format.md`.
 
@@ -46,7 +47,6 @@ pub struct Symbols {
 /// Placeholder area letters for address classes not identified yet, with
 /// the class they stand for. No FANUC area uses these letters.
 pub const PLACEHOLDER_AREAS: &[(char, &str)] = &[
-    ('Q', "class 0x30 (read-only, system relays?)"),
     ('H', "class 0x40 (byte operands only)"),
     ('J', "class 0x70"),
     ('B', "class 0x80"),
@@ -74,7 +74,8 @@ pub fn decode_address(raw: u32, byte: bool) -> Option<Address> {
     let (letter, bit) = match class {
         0x0000 => ('A', n.checked_sub(0x20)?),
         0x0020 => ('R', n),
-        0x0030 => ('Q', n),
+        // System relays, R9000 onwards.
+        0x0030 => ('R', 8 * 9000 + n),
         0x0038 => ('L', n),
         0x003C => ('P', n),
         0x0040 => ('H', n),

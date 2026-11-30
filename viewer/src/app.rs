@@ -926,7 +926,7 @@ mod tests {
         assert!(app.error.is_none());
 
         // The timer box of TMR 5 (tool breakage timer) shows its preset:
-        // 6 steps of 8 ms.
+        // 6 steps of 48 ms.
         let call = doc
             .rom
             .program
@@ -942,12 +942,12 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(doc.param_value(call, 0).as_deref(), Some("= 48 ms"));
+        assert_eq!(doc.param_value(call, 0).as_deref(), Some("= 288 ms"));
         let tmr9 = XrefKey::Numbered {
             name: "TMR".into(),
             number: 9,
         };
-        assert_eq!(doc.key_value(&tmr9).as_deref(), Some("Preset: 60 s"));
+        assert_eq!(doc.key_value(&tmr9).as_deref(), Some("Preset: 10 s"));
         // Keep relay K5.3 is on in the backup; data D14 holds 100.
         let k53 = XrefKey::Address("K5.3".parse().unwrap());
         assert_eq!(doc.key_value(&k53).as_deref(), Some("Parameter backup: 1"));
