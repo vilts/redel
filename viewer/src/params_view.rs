@@ -2,7 +2,7 @@
 //! a PMC parameter backup opened alongside the ROM.
 
 use eframe::egui;
-use fanuc_pmc::params::{DataType, format_millis};
+use fanuc_pmc::params::{DataType, Numbering, format_millis};
 use redel_core::{Address, Area, XrefKey};
 
 use crate::document::Document;
@@ -20,7 +20,8 @@ pub fn show(
         ui.label("No PMC parameter backup loaded.");
         ui.weak(
             "Open or drop the parameter file punched out from the control (lines like \
-             N60000 P25000) to see timer presets, keep relays and the data table here, \
+             N60000 P25000, or N600000 P1000 on the 30i series) to see timer presets, \
+             keep relays and the data table here, \
              in the ladder and in tooltips.",
         );
         return jump;
@@ -45,7 +46,12 @@ pub fn show(
             egui::CollapsingHeader::new(format!("Timers ({})", params.count('T')))
                 .default_open(true)
                 .show(ui, |ui| {
-                    ui.weak("Units inferred: timers 1-8 count 8 ms steps, the others 48 ms.");
+                    ui.weak(match params.numbering {
+                        Numbering::Rb => {
+                            "Units inferred: timers 1-8 count 8 ms steps, the others 48 ms."
+                        }
+                        Numbering::Series30i => "Units inferred: every timer counts 8 ms steps.",
+                    });
                     egui::Grid::new("timers")
                         .striped(true)
                         .num_columns(4)
@@ -131,6 +137,7 @@ pub fn show(
                             }
                         });
                     ui.add_space(8.0);
+                    let mut hidden = 0;
                     egui::Grid::new("data")
                         .striped(true)
                         .num_columns(4)
@@ -144,6 +151,11 @@ pub fn show(
                                 let a = Address::byte(d, byte);
                                 let key = XrefKey::Address(a);
                                 let uses = doc.xref.uses(&key).len();
+                                // Zero and unused: nothing to show.
+                                if v.value == 0 && uses == 0 {
+                                    hidden += 1;
+                                    continue;
+                                }
                                 pick(ui, a.to_string(), key);
                                 ui.monospace(v.value.to_string());
                                 ui.monospace(doc.symbol(a).map_or("", |s| s.name.as_str()));
@@ -155,6 +167,11 @@ pub fn show(
                                 ui.end_row();
                             }
                         });
+                    if hidden > 0 {
+                        ui.weak(format!(
+                            "{hidden} values that are 0 and unused are not shown."
+                        ));
+                    }
                 });
         });
     jump

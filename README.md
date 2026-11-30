@@ -20,7 +20,7 @@ It runs in the browser (Rust compiled to WebAssembly) or as a desktop program. T
 - **Looks**: Modern (default) or Classic, each light or dark, following the system theme unless you pick one.
 - **Export**: ladder diagram as PDF (A4), listing as text, symbols, cross-reference, alarms and I/O list as CSV, I/O list as PDF.
 
-Accepted files: ROM writer card-record files (80-byte records), Motorola S-record files punched out from the control, raw ROM images, and 30i-series PMC ladder files saved to a memory card (`PMC1.000` and similar); and, once an RB2 ROM is open, a PMC parameter backup in tape format. On 30i-series files a few address classes are not identified yet; they show with placeholder letters listed on the Info tab.
+Accepted files: ROM writer card-record files (80-byte records), Motorola S-record files punched out from the control, raw ROM images, and 30i-series PMC ladder files saved to a memory card (`PMC1.000` and similar); and, once a ladder is open, its PMC parameter backup in tape format (`N60000 P…` lines, or `N600000 P…` on the 30i series). On 30i-series files a few address classes are not identified yet; they show with placeholder letters listed on the Info tab.
 
 ## Use it
 

@@ -2,6 +2,12 @@
 //! punched out from a PMC-RB control: timer presets, counters, keep relays,
 //! the data-table layout and the data-table values.
 //!
+//! 30i-series backups (e.g. `PMC1_PRM.000`, headed `(PMC=31I-A,…)`) use the
+//! same blocks ten times wider: `N600000` + T byte, `N610000` + C byte, and
+//! so on, which reach K900 and D9999. The T9000 and C5000 blocks (all zero
+//! in the reference backup; timer precision and similar settings) and the
+//! `N69xxxx` block are not read.
+//!
 //! Layout (see docs/rb2-rom-format.md for what is verified):
 //!
 //! | N numbers      | Content                                             |
@@ -18,7 +24,7 @@ use std::collections::BTreeMap;
 /// Why a file is not a PMC parameter backup.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParamsError {
-    #[error("not a PMC parameter file (no N60000-N64999 lines)")]
+    #[error("not a PMC parameter file (no N60000-N64999 or N600000-N649999 lines)")]
     NotParams,
     #[error("line N{number}: cannot read value {value:?}")]
     BadValue { number: u32, value: String },
@@ -73,24 +79,43 @@ impl TimerPreset {
     }
 }
 
+/// Which N numbering a backup uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Numbering {
+    /// `N60000` + byte (PMC-RB).
+    #[default]
+    Rb,
+    /// `N600000` + byte (30i series).
+    Series30i,
+}
+
 /// A parsed parameter backup.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PmcParams {
+    pub numbering: Numbering,
     /// Values by area letter and byte address (T, C, K and D).
     values: BTreeMap<(char, u32), Stored>,
     pub data_groups: Vec<DataGroup>,
 }
 
-/// Timers 1–8 count in 8 ms steps, the others in 48 ms steps (inferred).
-pub fn timer_unit_ms(timer: u32) -> u32 {
-    if timer <= 8 { 8 } else { 48 }
+/// Step of TMR timer `timer` in milliseconds. PMC-RB: timers 1–8 count in
+/// 8 ms, the others in 48 ms (inferred). 30i series: all in 8 ms (inferred
+/// from a 31i-A backup, where only 8 ms makes the presets round times,
+/// also on timers above 8).
+pub fn timer_unit_ms(numbering: Numbering, timer: u32) -> u32 {
+    match numbering {
+        Numbering::Rb if timer > 8 => 48,
+        _ => 8,
+    }
 }
 
 impl PmcParams {
-    /// Parse a backup. Lines outside N60000–N64999 are ignored.
+    /// Parse a backup. Lines outside N60000–N64999 (RB) and
+    /// N600000–N649999 (30i series) are ignored.
     pub fn parse(bytes: &[u8]) -> Result<Self, ParamsError> {
         let text = String::from_utf8_lossy(bytes);
-        let mut lines: Vec<(u32, String)> = Vec::new();
+        // (N number, block 60–64, offset in the block, value)
+        let mut lines: Vec<(u32, u32, u32, String)> = Vec::new();
         for line in text.lines() {
             let mut words = line.split_whitespace();
             let (Some(n), Some(p)) = (words.next(), words.next()) else {
@@ -99,15 +124,24 @@ impl PmcParams {
             let (Some(n), Some(p)) = (n.strip_prefix('N'), p.strip_prefix('P')) else {
                 continue;
             };
-            if let Ok(n) = n.parse::<u32>() {
-                if (60_000..65_000).contains(&n) {
-                    lines.push((n, p.to_string()));
-                }
-            }
+            let Ok(n) = n.parse::<u32>() else {
+                continue;
+            };
+            let (block, offset) = match n {
+                60_000..65_000 => (n / 1000, n % 1000),
+                600_000..650_000 => (n / 10_000, n % 10_000),
+                _ => continue,
+            };
+            lines.push((n, block, offset, p.to_string()));
         }
         if lines.is_empty() {
             return Err(ParamsError::NotParams);
         }
+        let numbering = if lines.iter().any(|(n, ..)| *n >= 600_000) {
+            Numbering::Series30i
+        } else {
+            Numbering::Rb
+        };
 
         let number = |n: u32, p: &str| {
             p.parse::<i64>().map_err(|_| ParamsError::BadValue {
@@ -129,14 +163,14 @@ impl PmcParams {
         };
 
         // Data-table control first: it gives the width of each D value.
-        let control: BTreeMap<u32, &str> = lines
+        let control: BTreeMap<u32, (u32, &str)> = lines
             .iter()
-            .filter(|(n, _)| (63_000..64_000).contains(n))
-            .map(|(n, p)| (*n - 63_000, p.as_str()))
+            .filter(|(_, block, _, _)| *block == 63)
+            .map(|(n, _, offset, p)| (*offset, (*n, p.as_str())))
             .collect();
         let mut data_groups = Vec::new();
-        if let Some(count) = control.get(&0) {
-            let count = number(63_000, count)?;
+        if let Some(&(n, count)) = control.get(&0) {
+            let count = number(n, count)?;
             for g in 0..u32::try_from(count).unwrap_or(0) {
                 let base = 2 + 8 * g;
                 let field = |offset: u32| control.get(&(base + offset)).copied();
@@ -145,26 +179,27 @@ impl PmcParams {
                 else {
                     break;
                 };
-                let n = 63_000 + base;
                 data_groups.push(DataGroup {
-                    start: number(n + 4, start)? as u32,
-                    length: number(n + 2, length)? as u32,
-                    data_type: match number(n + 1, kind)? {
+                    start: number(start.0, start.1)? as u32,
+                    length: number(length.0, length.1)? as u32,
+                    data_type: match number(kind.0, kind.1)? {
                         1 => DataType::Word,
                         2 => DataType::DoubleWord,
                         _ => DataType::Byte,
                     },
-                    flags: bits(n, flags)? as u8,
+                    flags: bits(flags.0, flags.1)? as u8,
                 });
             }
         }
 
         let mut values = BTreeMap::new();
-        for (n, p) in &lines {
-            let (area, byte, stored) = match n / 1000 {
+        for (n, block, byte, p) in &lines {
+            let byte = *byte;
+            let (area, byte, stored) = match block {
+                60 | 61 if byte >= 5000 => continue,
                 60 => (
                     'T',
-                    n - 60_000,
+                    byte,
                     Stored {
                         value: number(*n, p)?,
                         bytes: 2,
@@ -172,7 +207,7 @@ impl PmcParams {
                 ),
                 61 => (
                     'C',
-                    n - 61_000,
+                    byte,
                     Stored {
                         value: number(*n, p)?,
                         bytes: 2,
@@ -180,14 +215,13 @@ impl PmcParams {
                 ),
                 62 => (
                     'K',
-                    n - 62_000,
+                    byte,
                     Stored {
                         value: bits(*n, p)?,
                         bytes: 1,
                     },
                 ),
                 64 => {
-                    let byte = n - 64_000;
                     let width = data_groups
                         .iter()
                         .find(|g| (g.start..g.start + g.length).contains(&byte))
@@ -206,6 +240,7 @@ impl PmcParams {
             values.insert((area, byte), stored);
         }
         Ok(Self {
+            numbering,
             values,
             data_groups,
         })
@@ -228,7 +263,7 @@ impl PmcParams {
         let raw = self.value('T', byte)?.value;
         Some(TimerPreset {
             raw,
-            unit_ms: timer_unit_ms(n),
+            unit_ms: timer_unit_ms(self.numbering, n),
         })
     }
 
@@ -300,6 +335,44 @@ mod tests {
             })
         );
         assert_eq!(p.count('D'), 3);
+    }
+
+    /// The 30i-series numbering: the same blocks ten times wider.
+    const SAMPLE_30I: &str = "%\n(PMC=31I-A,MSID=1)\nN600000 P1000\nN600002 P0\n\
+        N609000 P0\nN610000 P20\nN610002 P7\nN620003 P00000110\n\
+        N620905 P10000000\nN630000 P1\nN630002 P00000000\nN630003 P0\n\
+        N630004 P10000\nN630006 P0\nN640000 P42\nN649999 P-3\nN695000 P5\n%\n";
+
+    #[test]
+    fn reads_30i_numbering() {
+        let p = PmcParams::parse(SAMPLE_30I.as_bytes()).unwrap();
+        assert_eq!(p.numbering, Numbering::Series30i);
+        assert_eq!(p.timer(1).unwrap().millis(), 8_000);
+        assert_eq!(timer_unit_ms(Numbering::Series30i, 20), 8);
+        assert_eq!(timer_unit_ms(Numbering::Rb, 20), 48);
+        assert_eq!(p.counter(1), Some((20, 7)));
+        assert_eq!(p.bit('K', 3, 1), Some(true));
+        assert_eq!(p.bit('K', 3, 2), Some(true));
+        assert_eq!(p.bit('K', 905, 7), Some(true));
+        assert_eq!(p.data_groups.len(), 1);
+        assert_eq!(p.data_groups[0].length, 10_000);
+        assert_eq!(
+            p.value('D', 0),
+            Some(Stored {
+                value: 42,
+                bytes: 1
+            })
+        );
+        assert_eq!(
+            p.value('D', 9999),
+            Some(Stored {
+                value: -3,
+                bytes: 1
+            })
+        );
+        // T9000 and the N69xxxx block are not read.
+        assert_eq!(p.count('T'), 2);
+        assert_eq!(p.count('D'), 2);
     }
 
     #[test]

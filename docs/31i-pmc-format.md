@@ -293,7 +293,7 @@ Program order: level 1, END1, level 2, END2, END, then 19 subprograms
 
 ## PMC parameter file (`PMC1_PRM.000`) — solved
 
-Plain NC tape text, already readable, 254 100 bytes:
+Plain NC tape text, 254 100 bytes:
 
 ```
 %
@@ -305,23 +305,30 @@ N699999 Pnnnn
 %
 ```
 
-21 005 records, addresses `N600000`–`N699999` in order, even-numbered within each
-area (2 per step → 16-bit values), no duplicates, well-formed, 1 874 non-zero.
-Area runs (verified by the gaps between them):
+21 005 records in N order, no duplicates. It is the RB2 backup layout
+(`docs/rb2-rom-format.md`) with every block **ten times wider**: N = 600000 +
+10000 × block + byte, where RB2 has 60000 + 1000 × block + byte. redel reads it
+with the RB2 reader (`fanuc-pmc/src/params.rs`).
 
-| N-range | Params | Non-zero | Likely PMC area |
+| N range | Area | Records | Notes |
 | --- | --- | --- | --- |
-| 600000–600498 | 250 | 54 | Timers (T) |
-| 609000–609498, 610000–610398, 615000–615198 | — | ~20 | More timer / variable-timer banks |
-| 620000–620099, 620900–620999 | 100 + 100 | 12 + 4 | Counters (C) |
-| 630000–630006 | 4 | 2 | Keep relays (K) |
-| 640000–649999 | 10 000 | 1 597 | Data table (D) |
-| 690000–699999 | 10 000 | 4 | Data-table control / extended area |
+| 600000–600498 | T, timer presets | 250 | 2 bytes per timer, timer n at T 2(n−1) |
+| 609000–609498 | T9000… | 250 | all zero; not read (timer precision?) |
+| 610000–610398 | C, counters | 200 | preset and current value, 2 bytes each |
+| 615000–615198 | C5000… | 100 | all zero; not read |
+| 620000–620099, 620900–620999 | K0–K99, K900–K999 | 200 | 8 binary digits, bit 7 first |
+| 630000–630006 | data-table control | 5 | one group: byte type, D0, length 10000 |
+| 640000–649999 | D0–D9999 | 10 000 | one value per byte |
+| 690000–699999 | ? | 10 000 | four non-zero values; not read |
 
-Area identities are **inferred** from the ranges and non-zero density; confirm
-against the PMC parameter screens or a LADDER-III export. redel already parses
-RB2 PMC parameters from an `N60000 P…` tape; this uses a wider `N6xxxxx` address
-and the same idea, so the existing parameter reader is a good starting point.
+Checks against the ladder (verified): 55 of the 56 non-zero timer presets
+belong to a timer the ladder runs with TMR, and every CTR counter has a preset.
+
+**Timer unit (inferred): 8 ms for every timer.** Most presets are multiples of
+125, i.e. whole seconds at 8 ms, also on timers above 8; the rest read as round
+settings (tenths of a second) divided by 8 and rounded. Read with the RB2 rule
+(48 ms from timer 9), those timers would get odd times such as 1.632 s or
+0.624 s. Confirm on the CNC's PMC timer screen.
 
 ## Next steps
 
@@ -330,6 +337,7 @@ and the same idea, so the existing parameter reader is a good starting point.
    for 0x30.
 2. Confirm P and L numbering (byte = bit number / 8) against the control's
    subprogram list.
-3. The PMC parameter file (`N6xxxxx`) reader; the area map below is inferred.
+3. Confirm the 8 ms timer unit on the CNC's PMC timer screen, and what the
+   T9000, C5000 and N69xxxx blocks hold.
 4. Meaning of the header bit 29 and of bits 16–23 of the fixed-length
    functional instructions.

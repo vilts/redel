@@ -146,3 +146,43 @@ fn second_pmc_loads_empty() {
     assert_eq!(rom.kind, PmcKind::Series30i);
     assert!(rom.program.messages.is_empty());
 }
+
+#[test]
+fn parameter_backup_matches_the_ladder() {
+    use fanuc_pmc::params::{Numbering, PmcParams};
+    let params = PmcParams::parse(&require_private!("robodrill-31i/PMC1_PRM.000")).unwrap();
+    assert_eq!(params.numbering, Numbering::Series30i);
+    // T0-T498, C0-C398, K0-K99 and K900-K999, one data-table group over
+    // D0-D9999.
+    assert_eq!(params.count('T'), 250);
+    assert_eq!(params.count('C'), 200);
+    assert_eq!(params.count('K'), 200);
+    assert_eq!(params.count('D'), 10_000);
+    assert_eq!(params.data_groups.len(), 1);
+    assert_eq!(params.data_groups[0].length, 10_000);
+
+    // Nearly every timer with a preset is used by a TMR in the ladder.
+    let rom = rom::load(&require_private!("robodrill-31i/PMC1_LAD.000")).unwrap();
+    let used: std::collections::BTreeSet<u32> = rom
+        .program
+        .nets
+        .iter()
+        .flat_map(|n| &n.instructions)
+        .filter_map(|i| match &i.op {
+            Op::Function(f) if f.number == 3 => match f.params.first() {
+                Some(redel_core::Param::Number(n)) => Some(*n),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let preset: Vec<u32> = (1..=250)
+        .filter(|&n| params.timer(n).is_some_and(|t| t.raw != 0))
+        .collect();
+    let unused = preset.iter().filter(|n| !used.contains(n)).count();
+    assert!(
+        preset.len() > 50 && unused <= 1,
+        "{unused} of {} presets unused",
+        preset.len()
+    );
+}
