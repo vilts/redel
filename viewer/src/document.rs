@@ -13,6 +13,8 @@ pub enum ListingRow {
         number: u32,
     },
     Instruction {
+        /// Number of the net the instruction belongs to.
+        net: u32,
         step: u32,
         text: String,
         /// Bit operand, for the symbol and comment columns.
@@ -52,6 +54,7 @@ impl Document {
                     _ => None,
                 };
                 listing.push(ListingRow::Instruction {
+                    net: net.number,
                     step: ins.step,
                     text: mnemonic(&ins.op, rom.tables()),
                     operand,

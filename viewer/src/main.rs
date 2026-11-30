@@ -9,6 +9,7 @@ mod export;
 mod fonts;
 mod io_view;
 mod ladder_view;
+mod listing_view;
 mod minimap;
 mod params_view;
 mod pdf;

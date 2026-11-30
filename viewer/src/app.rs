@@ -1,17 +1,16 @@
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
-use egui_extras::{Column, TableBuilder};
 use fanuc_pmc::container::ContainerKind;
 
-use crate::document::{Document, ListingRow};
+use crate::document::Document;
 use crate::export::Export;
 use crate::ladder_view::{self, LadderLayout, LadderState};
 use crate::save::{self, Notice};
 use crate::search::{self, SearchState};
 use crate::{
-    alarms_view, checks_view, compare_view, fonts, io_view, params_view, symbols_view, theme,
-    xref_view,
+    alarms_view, checks_view, compare_view, fonts, io_view, listing_view, params_view,
+    symbols_view, theme, xref_view,
 };
 use redel_core::XrefKey;
 
@@ -672,7 +671,19 @@ impl eframe::App for ViewerApp {
                         }
                     }
                 }
-                Tab::Listing => listing_view(ui, doc),
+                Tab::Listing => {
+                    let jump = listing_view::show(ui, doc, &mut self.selection);
+                    if let (Some(jump), Some(layout)) = (jump, &self.ladder) {
+                        self.tab = Tab::Ladder;
+                        match jump {
+                            listing_view::Jump::Net(n) => self.ladder_state.jump(layout, n),
+                            listing_view::Jump::Use(key, u) => {
+                                self.ladder_state.jump_to_use(doc, layout, &key, &u);
+                                self.selection = Some(key);
+                            }
+                        }
+                    }
+                }
                 Tab::Compare => {
                     if let Some(layout) = &self.ladder {
                         compare_action = compare_view::show(
@@ -888,62 +899,6 @@ fn info_view(ui: &mut egui::Ui, doc: &Document) {
                 });
         }
     });
-}
-
-fn listing_view(ui: &mut egui::Ui, doc: &Document) {
-    let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 4.0;
-    TableBuilder::new(ui)
-        .id_salt("listing_table")
-        .striped(true)
-        .resizable(true)
-        .column(Column::exact(56.0))
-        .column(Column::initial(300.0).at_least(120.0))
-        .column(Column::initial(80.0).at_least(50.0))
-        .column(Column::remainder())
-        .header(row_height, |mut h| {
-            for title in ["Step", "Instruction", "Symbol", "Comment"] {
-                h.col(|ui| {
-                    ui.strong(title);
-                });
-            }
-        })
-        .body(|body| {
-            body.rows(row_height, doc.listing.len(), |mut row| {
-                match &doc.listing[row.index()] {
-                    ListingRow::Net { number } => {
-                        row.col(|ui| {
-                            ui.strong(format!("N{number:05}"));
-                        });
-                        row.col(|_| {});
-                        row.col(|_| {});
-                        row.col(|_| {});
-                    }
-                    ListingRow::Instruction {
-                        step,
-                        text,
-                        operand,
-                    } => {
-                        let symbol = operand.and_then(|a| doc.symbol(a));
-                        row.col(|ui| {
-                            ui.monospace(step.to_string());
-                        });
-                        row.col(|ui| {
-                            ui.monospace(text);
-                        });
-                        row.col(|ui| {
-                            if let Some(s) = symbol {
-                                ui.monospace(&s.name);
-                            }
-                        });
-                        row.col(|ui| {
-                            if let Some(s) = symbol {
-                                ui.label(&s.comment);
-                            }
-                        });
-                    }
-                }
-            });
-        });
 }
 
 #[cfg(test)]
