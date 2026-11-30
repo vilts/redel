@@ -6,8 +6,15 @@
 //!   out from the CNC. Anything before the first `S` record (e.g. `H0:` and
 //!   `DC2`) and after the `S7`/`S8`/`S9` end record (e.g. `DC4`) is skipped.
 //! - **Raw binary**: the image itself.
+//! - **Memory-card save** (30i/31i/32i-series PMC): a `FANUCROM` file
+//!   header and a directory, then the image at [`MEMORY_CARD_IMAGE`].
+//!   See `docs/31i-pmc-format.md`.
 
 use crate::Error;
+
+/// File offset of the image in a memory-card save.
+pub const MEMORY_CARD_IMAGE: usize = 0x1A0;
+const MEMORY_CARD_MAGIC: &[u8; 8] = b"FANUCROM";
 
 const CARD_LEN: usize = 80;
 const CARD_MARK: [u8; 2] = [0x40, 0x40];
@@ -22,6 +29,8 @@ pub enum ContainerKind {
     Cards,
     SRecord,
     Raw,
+    /// 30i/31i/32i-series PMC memory-card save.
+    MemoryCard,
 }
 
 /// A ROM image after unwrapping; offset 0 is the start of the PMC header.
@@ -35,6 +44,9 @@ pub struct Image {
 
 /// Detect the container format and unwrap the image.
 pub fn load(raw: &[u8]) -> Result<Image, Error> {
+    if raw.starts_with(MEMORY_CARD_MAGIC) {
+        return unwrap_memory_card(raw);
+    }
     if looks_like_cards(raw) {
         return unwrap_cards(raw);
     }
@@ -49,8 +61,31 @@ pub fn load(raw: &[u8]) -> Result<Image, Error> {
         });
     }
     Err(Error::UnknownContainer(
-        "expected 80-byte card records, Motorola S-records or a raw image".into(),
+        "expected a PMC memory-card save, 80-byte card records, Motorola S-records or a raw image"
+            .into(),
     ))
+}
+
+/// The image of a memory-card save: everything from [`MEMORY_CARD_IMAGE`].
+pub fn unwrap_memory_card(raw: &[u8]) -> Result<Image, Error> {
+    match raw.get(MEMORY_CARD_IMAGE..) {
+        Some(data) if data.get(8..10) == Some(&[0x5A, 0xA5]) => Ok(Image {
+            kind: ContainerKind::MemoryCard,
+            data: data.to_vec(),
+            load_address: None,
+        }),
+        _ => Err(Error::BadContainer(format!(
+            "memory-card save has no PMC header at {MEMORY_CARD_IMAGE:#x}"
+        ))),
+    }
+}
+
+/// PMC name in a memory-card save's directory, e.g. `PMC1`.
+pub fn memory_card_pmc_name(raw: &[u8]) -> Option<String> {
+    let name = raw.get(0x180..0x188)?;
+    let s: String = name.iter().map(|&b| b as char).collect();
+    let s = s.trim();
+    (!s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric())).then(|| s.to_string())
 }
 
 fn looks_like_cards(raw: &[u8]) -> bool {
@@ -325,5 +360,30 @@ pub(crate) mod tests {
         let cards = to_cards(&img);
         let err = unwrap_cards(&cards[..cards.len() - CARD_LEN]).unwrap_err();
         assert!(err.to_string().contains("END"), "{err}");
+    }
+
+    /// A memory-card save around `image`: `FANUCROM` header, directory name.
+    pub fn to_memory_card(image: &[u8]) -> Vec<u8> {
+        let mut raw = vec![0xFF; MEMORY_CARD_IMAGE];
+        raw[..0x80].fill(b' ');
+        raw[..8].copy_from_slice(MEMORY_CARD_MAGIC);
+        raw[0x180..0x18A].copy_from_slice(b"PMC1    00");
+        raw.extend_from_slice(image);
+        raw
+    }
+
+    #[test]
+    fn unwraps_memory_card_saves() {
+        let img = sample_image();
+        let raw = to_memory_card(&img);
+        let loaded = load(&raw).unwrap();
+        assert_eq!(loaded.kind, ContainerKind::MemoryCard);
+        assert_eq!(loaded.data, img);
+        assert_eq!(memory_card_pmc_name(&raw).as_deref(), Some("PMC1"));
+
+        let mut bad = raw.clone();
+        bad[MEMORY_CARD_IMAGE + 8] = 0;
+        let err = load(&bad).unwrap_err();
+        assert!(matches!(err, Error::BadContainer(_)), "{err}");
     }
 }

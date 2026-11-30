@@ -58,6 +58,37 @@ impl Logic {
     }
 }
 
+/// How a coil writes its bit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CoilKind {
+    /// Follows the result (`WRT`, or `WRT.NOT` when negated).
+    Write,
+    /// Latches the bit on (`SET`).
+    Set,
+    /// Clears the bit (`RST`).
+    Reset,
+}
+
+/// A coil: the bit it writes and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Coil {
+    pub bit: BitOperand,
+    pub kind: CoilKind,
+}
+
+impl Coil {
+    /// The coil an output instruction draws, if it is one.
+    pub fn of(op: &Op) -> Option<Coil> {
+        let (bit, kind) = match op {
+            Op::Out(b) => (*b, CoilKind::Write),
+            Op::Set(b) => (*b, CoilKind::Set),
+            Op::Reset(b) => (*b, CoilKind::Reset),
+            _ => return None,
+        };
+        Some(Coil { bit, kind })
+    }
+}
+
 /// The structure of one net.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rung {
@@ -66,7 +97,7 @@ pub struct Rung {
     pub inputs: Vec<Logic>,
     pub function: Option<FunctionCall>,
     /// Coils driven by the logic (or by the function's output).
-    pub coils: Vec<BitOperand>,
+    pub coils: Vec<Coil>,
 }
 
 /// Why a net could not be turned into a rung.
@@ -93,7 +124,7 @@ impl Rung {
                 message: message.to_string(),
             };
             let after_output = !rung.coils.is_empty() || rung.function.is_some();
-            if after_output && !matches!(ins.op, Op::Out(_)) {
+            if after_output && Coil::of(&ins.op).is_none() {
                 return Err(fail("logic after an output"));
             }
             match &ins.op {
@@ -130,7 +161,7 @@ impl Rung {
                         Logic::parallel(top, cur)
                     });
                 }
-                Op::Out(b) => {
+                Op::Out(_) | Op::Set(_) | Op::Reset(_) => {
                     if rung.function.is_none() && rung.inputs.is_empty() {
                         if !stack.is_empty() {
                             return Err(fail("coil with blocks left on the stack"));
@@ -138,7 +169,7 @@ impl Rung {
                         let logic = acc.take().ok_or_else(|| fail("coil with nothing loaded"))?;
                         rung.inputs.push(logic);
                     }
-                    rung.coils.push(*b);
+                    rung.coils.extend(Coil::of(&ins.op));
                 }
                 Op::Function(f) => {
                     rung.inputs = std::mem::take(&mut stack);
@@ -184,6 +215,13 @@ pub(crate) mod tests {
         }
     }
 
+    fn coil(s: &str) -> Coil {
+        Coil {
+            bit: bit(s, false),
+            kind: CoilKind::Write,
+        }
+    }
+
     fn c(s: &str) -> Logic {
         Logic::Contact(bit(s, false))
     }
@@ -205,7 +243,7 @@ pub(crate) mod tests {
                 c("R0.0"),
             ])]
         );
-        assert_eq!(r.coils, [bit("R0.0", false)]);
+        assert_eq!(r.coils, [coil("R0.0")]);
     }
 
     #[test]
@@ -248,10 +286,24 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(r.inputs, [c("R2.7"), c("F1.7")]);
         assert_eq!(r.function, Some(f.clone()));
-        assert_eq!(r.coils, [bit("R0.3", false)]);
+        assert_eq!(r.coils, [coil("R0.3")]);
 
         let alone = Rung::from_net(&net(vec![Op::Function(f)])).unwrap();
         assert!(alone.inputs.is_empty() && alone.coils.is_empty());
+    }
+
+    #[test]
+    fn set_and_reset_coils() {
+        let r = Rung::from_net(&net(vec![
+            Op::Load(bit("R1.0", false)),
+            Op::Set(bit("R2.0", false)),
+            Op::Reset(bit("R2.1", false)),
+            Op::Out(bit("R2.2", true)),
+        ]))
+        .unwrap();
+        let kinds: Vec<CoilKind> = r.coils.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [CoilKind::Set, CoilKind::Reset, CoilKind::Write]);
+        assert!(r.coils[2].bit.negated);
     }
 
     #[test]

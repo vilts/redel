@@ -4,25 +4,67 @@
 //! offset k + 1 (the last to the end of the block); equal offsets mean the
 //! slot has no message. Verified on the reference ROM: every one of the 42
 //! messages starts with the alarm number in the symbol of its A bit.
+//!
+//! The 30i-series memory-card saves use the same scheme with more slots
+//! and 32-bit offsets ([`MessageIndex::SERIES_30I`]).
 
 use redel_core::{Address, Area, Message};
 
 use crate::Error;
 use crate::header::Header;
-use crate::le::{bytes, u16_at};
+use crate::le::{bytes, u16_at, u32_at};
 
-/// Number of message slots (A0.0–A24.7).
+/// Number of RB2 message slots (A0.0–A24.7).
 pub const RB2_MESSAGE_SLOTS: usize = 200;
 
-/// Decode the non-empty messages, in bit order.
+/// Shape of the message index: slot count and offset width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageIndex {
+    pub slots: usize,
+    /// Bytes per offset: 2 or 4.
+    pub offset_len: usize,
+}
+
+impl MessageIndex {
+    pub const RB2: Self = Self {
+        slots: RB2_MESSAGE_SLOTS,
+        offset_len: 2,
+    };
+    /// A0.0–A249.7, u32 offsets.
+    pub const SERIES_30I: Self = Self {
+        slots: 2000,
+        offset_len: 4,
+    };
+}
+
+/// Decode the non-empty RB2 messages, in bit order.
 pub fn decode(image: &[u8], header: &Header) -> Result<Vec<Message>, Error> {
+    decode_with(image, header, MessageIndex::RB2)
+}
+
+/// Decode the non-empty messages with a given index shape, in bit order.
+pub fn decode_with(
+    image: &[u8],
+    header: &Header,
+    index: MessageIndex,
+) -> Result<Vec<Message>, Error> {
+    if header.messages.is_empty() {
+        return Ok(Vec::new());
+    }
     let text: Vec<u8> = bytes(image, header.messages.start, header.messages.len())?
         .iter()
         .rev()
         .copied()
         .collect();
-    let offsets = (0..RB2_MESSAGE_SLOTS)
-        .map(|k| u16_at(image, header.message_index + 2 * k).map(usize::from))
+    let offsets = (0..index.slots)
+        .map(|k| {
+            let at = header.message_index + index.offset_len * k;
+            if index.offset_len == 4 {
+                u32_at(image, at).map(|v| v as usize)
+            } else {
+                u16_at(image, at).map(usize::from)
+            }
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     let area = Area::new('A').expect("valid area letter");
@@ -93,6 +135,33 @@ mod tests {
         assert_eq!(
             shown,
             ["A0.0 1000 STOP", "A2.1 1021 DOOR OPEN", "A24.7 LAST"]
+        );
+    }
+
+    #[test]
+    fn wide_index_reaches_a249() {
+        let text = b"2000 COOLANT";
+        let img = header_image(0x4000, |img| {
+            for k in 0..2000 {
+                let o: u32 = if k <= 400 { 0 } else { text.len() as u32 };
+                put_u32(img, 0x100 + 4 * k, o);
+            }
+            let rev: Vec<u8> = text.iter().rev().copied().collect();
+            img[0x4000 - text.len()..].copy_from_slice(&rev);
+            put_u32(img, 0x20, 0x100);
+            put_u32(img, 0x24, 0x3FFF);
+            put_u32(img, 0x28, (-(text.len() as i32)) as u32);
+            put_u32(img, 0x30, 0x2100);
+            put_u32(img, 0x38, 0x2100);
+            put_u32(img, 0x40, 0x20FF);
+            put_u32(img, 0x54, 0x80);
+        });
+        let header = Header::parse(&img).unwrap();
+        let m = decode_with(&img, &header, MessageIndex::SERIES_30I).unwrap();
+        assert_eq!(m.len(), 1);
+        assert_eq!(
+            format!("{} {}", m[0].address, m[0].text),
+            "A50.0 2000 COOLANT"
         );
     }
 

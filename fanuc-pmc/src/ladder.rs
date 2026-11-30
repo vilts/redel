@@ -7,7 +7,7 @@
 //! [`FunctionDef`]. Step numbers count one per instruction plus one per
 //! parameter, whatever the width.
 
-use redel_core::{BitOperand, FunctionCall, Instruction, Net, Op, Param, Program};
+use redel_core::{BitOperand, Coil, FunctionCall, Instruction, Net, Op, Param, Program};
 
 use crate::Error;
 use crate::address_map::{AddressMap, RB2};
@@ -25,6 +25,8 @@ pub enum OpKind {
     And,
     Or,
     Out,
+    Set,
+    Reset,
     AndBlock,
     OrBlock,
     /// A functional instruction without parameters stored as a basic opcode.
@@ -247,6 +249,8 @@ fn decode_basic(def: &OpcodeDef, operand: u16, tables: &Tables) -> Result<Op, St
         OpKind::And => Op::And(bit()?),
         OpKind::Or => Op::Or(bit()?),
         OpKind::Out => Op::Out(bit()?),
+        OpKind::Set => Op::Set(bit()?),
+        OpKind::Reset => Op::Reset(bit()?),
         OpKind::AndBlock => {
             no_operand()?;
             Op::AndBlock
@@ -320,7 +324,7 @@ fn decode_function(
     }
 
     let hidden = (0..def.hidden_words)
-        .map(|k| word(at + 2 * k))
+        .map(|k| word(at + 2 * k).map(u32::from))
         .collect::<Result<Vec<_>, _>>()?;
     at += 2 * def.hidden_words;
 
@@ -336,15 +340,15 @@ fn decode_function(
 /// Group instructions into nets.
 ///
 /// A net ends with its outputs: a new net starts at the first instruction
-/// that is not an output after a coil (`Out`) or a functional instruction.
+/// that is not a coil after a coil or a functional instruction.
 pub fn split_nets(instructions: Vec<Instruction>) -> Vec<Net> {
     let mut nets: Vec<Net> = Vec::new();
     let mut current: Vec<Instruction> = Vec::new();
     for ins in instructions {
         let ends_net = current
             .last()
-            .is_some_and(|last| matches!(last.op, Op::Out(_) | Op::Function(_)));
-        if ends_net && !matches!(ins.op, Op::Out(_)) {
+            .is_some_and(|last| Coil::of(&last.op).is_some() || matches!(last.op, Op::Function(_)));
+        if ends_net && Coil::of(&ins.op).is_none() {
             nets.push(Net {
                 number: nets.len() as u32 + 1,
                 instructions: std::mem::take(&mut current),
@@ -387,6 +391,8 @@ pub fn mnemonic(op: &Op, tables: &Tables) -> String {
         Op::And(b) => bit(OpKind::And, b),
         Op::Or(b) => bit(OpKind::Or, b),
         Op::Out(b) => bit(OpKind::Out, b),
+        Op::Set(b) => bit(OpKind::Set, b),
+        Op::Reset(b) => bit(OpKind::Reset, b),
         Op::AndBlock => "AND.STK".into(),
         Op::OrBlock => "OR.STK".into(),
         Op::Function(f) => {

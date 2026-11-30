@@ -7,7 +7,7 @@
 //! sit in the last column, one per row. A functional instruction is a box
 //! with one input pin per input condition.
 
-use crate::rung::{Logic, Rung};
+use crate::rung::{CoilKind, Logic, Rung};
 use crate::{BitOperand, FunctionCall};
 
 /// Coils are placed at least this far right, so short rungs line up.
@@ -38,7 +38,8 @@ pub struct Cell {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CellKind {
     Contact(BitOperand),
-    Coil(BitOperand),
+    /// A coil: its bit and how it writes it.
+    Coil(BitOperand, CoilKind),
     /// Plain horizontal wire.
     Wire,
 }
@@ -125,7 +126,7 @@ impl Diagram {
                 d.cells.push(Cell {
                     col: coil_col,
                     row: i as u16,
-                    kind: CellKind::Coil(*coil),
+                    kind: CellKind::Coil(coil.bit, coil.kind),
                 });
             }
             let k = rung.coils.len() as u16;
@@ -154,11 +155,11 @@ impl Diagram {
         let has_coils = self
             .cells
             .iter()
-            .any(|c| matches!(c.kind, CellKind::Coil(_)));
+            .any(|c| matches!(c.kind, CellKind::Coil(..)));
         if has_coils {
             let (from, to) = (old - 1, cols - 1);
             for cell in &mut self.cells {
-                if matches!(cell.kind, CellKind::Coil(_)) {
+                if matches!(cell.kind, CellKind::Coil(..)) {
                     cell.col = to;
                 }
             }
@@ -256,7 +257,7 @@ mod tests {
             .iter()
             .filter_map(|c| match c.kind {
                 CellKind::Contact(b) => Some((c.col, c.row, b.address.to_string())),
-                CellKind::Coil(b) => Some((c.col, c.row, format!("({})", b.address))),
+                CellKind::Coil(b, _) => Some((c.col, c.row, format!("({})", b.address))),
                 CellKind::Wire => None,
             })
             .collect()

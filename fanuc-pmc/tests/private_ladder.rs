@@ -193,7 +193,7 @@ fn every_net_lays_out_as_a_diagram() {
                     };
                     Some(format!("{kind:?} {}", b.address))
                 }
-                Grid::Coil(b) => Some(format!("{:?} {}", CellKind::Coil, b.address)),
+                Grid::Coil(b, _) => Some(format!("{:?} {}", CellKind::Coil, b.address)),
                 Grid::Wire => None,
             })
             .collect();

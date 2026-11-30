@@ -1,6 +1,8 @@
 //! Container readers and decoders for FANUC PMC ladder ROM images.
 //!
-//! See `docs/rb2-rom-format.md` for the format notes this crate implements.
+//! See `docs/rb2-rom-format.md` and `docs/31i-pmc-format.md` for the format
+//! notes this crate implements. 30i-series memory-card saves give title,
+//! symbols and messages; their ladder is not decoded yet.
 //!
 //! ```ignore
 //! let rom = fanuc_pmc::rom::load(&bytes)?;   // everything at once
@@ -16,10 +18,12 @@ pub mod areas;
 pub mod container;
 pub mod header;
 pub mod ladder;
+pub mod ladder30i;
 pub mod le;
 pub mod messages;
 pub mod params;
 pub mod rom;
+pub mod series30i;
 pub mod symbols;
 pub mod title;
 

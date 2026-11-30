@@ -5,7 +5,7 @@ use eframe::egui::{
 };
 use fanuc_pmc::ladder::{format_param, numbered_resource};
 use redel_core::layout::{CellKind, Diagram, FUNCTION_LINES_PER_ROW};
-use redel_core::{Address, FunctionCall, Param, Rung, Use, UseKind, XrefKey};
+use redel_core::{Address, CoilKind, FunctionCall, Param, Rung, Use, UseKind, XrefKey};
 
 use crate::document::Document;
 use crate::theme::{LadderStyle as Style, Palette};
@@ -167,6 +167,10 @@ pub struct LadderState {
     pub jumped: bool,
     /// Width of the uses panel last frame; 0 before the first.
     uses_width: f32,
+    /// Whether the scroll area has laid out this ladder yet. Until it has,
+    /// it judges offsets by the content height it last saw (kept across
+    /// sessions), so a jump past that springs back as overscroll.
+    laid_out: bool,
 }
 
 impl LadderState {
@@ -190,6 +194,11 @@ impl LadderState {
             .top_of(number)
             .map(|top| (top + y - self.view_height / 3.0).max(0.0));
         self.jumped = true;
+    }
+
+    /// Show the top of the ladder, e.g. for a newly opened file.
+    pub fn scroll_to_top(&mut self) {
+        self.scroll_to = Some(0.0);
     }
 }
 
@@ -263,8 +272,8 @@ pub fn use_row(doc: &Document, layout: &LadderLayout, key: &XrefKey, u: &Use) ->
     let XrefKey::Address(address) = key else {
         return None;
     };
-    let coil = u.kind == UseKind::Coil;
-    let same_kind = |k: &UseKind| (*k == UseKind::Coil) == coil;
+    let coil = u.kind.writes();
+    let same_kind = |k: &UseKind| k.writes() == coil;
     let earlier = doc
         .xref
         .uses(key)
@@ -274,7 +283,7 @@ pub fn use_row(doc: &Document, layout: &LadderLayout, key: &XrefKey, u: &Use) ->
     d.cells
         .iter()
         .filter(|c| match c.kind {
-            CellKind::Coil(b) => coil && b.address == *address,
+            CellKind::Coil(b, _) => coil && b.address == *address,
             CellKind::Contact(b) => !coil && b.address == *address,
             CellKind::Wire => false,
         })
@@ -317,7 +326,7 @@ fn line_matches(doc: &Document, needle: &str, text: &str, address: Option<Addres
 fn net_matches(doc: &Document, net: &NetDrawing, needle: &str) -> bool {
     let Ok(d) = &net.diagram else { return false };
     d.cells.iter().any(|c| match c.kind {
-        CellKind::Contact(b) | CellKind::Coil(b) => bit_matches(doc, needle, b.address),
+        CellKind::Contact(b) | CellKind::Coil(b, _) => bit_matches(doc, needle, b.address),
         CellKind::Wire => false,
     }) || d.function.as_ref().is_some_and(|f| {
         function_lines(doc, &f.call)
@@ -467,8 +476,13 @@ pub fn show(
     let mut area = egui::ScrollArea::both()
         .id_salt("ladder")
         .auto_shrink(false);
-    if let Some(y) = state.scroll_to.take() {
-        area = area.vertical_scroll_offset(y);
+    // Wait one frame for the scroll area to see this ladder's height.
+    if state.laid_out {
+        if let Some(y) = state.scroll_to.take() {
+            area = area.vertical_scroll_offset(y);
+        }
+    } else {
+        ui.ctx().request_repaint();
     }
     area.show_viewport(ui, |ui, viewport| {
         state.offset = viewport.min.y;
@@ -550,6 +564,7 @@ pub fn show(
             response.on_hover_ui_at_pointer(|ui| xref_view::key_summary(ui, doc, &key));
         }
     });
+    state.laid_out = true;
 }
 
 /// Draw net `number` of `layout` on its own, rails included, with
@@ -698,7 +713,7 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
             CellKind::Wire => {
                 p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], s.line);
             }
-            CellKind::Contact(b) | CellKind::Coil(b) => {
+            CellKind::Contact(b) | CellKind::Coil(b, _) => {
                 let key = XrefKey::Address(b.address);
                 let under_pointer = pointer.is_some_and(|pt| r.contains(pt));
                 if xref_view::selects(c.selected, &key) {
@@ -711,7 +726,10 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
                 if under_pointer {
                     hovered = Some(key.clone());
                 }
-                let coil = matches!(cell.kind, CellKind::Coil(_));
+                let coil = match cell.kind {
+                    CellKind::Coil(_, kind) => Some(kind),
+                    _ => None,
+                };
                 let selected = s.modern.is_some() && xref_view::selects(c.selected, &key);
                 paint_element(p, s, r, coil, b.negated, selected);
                 let (name_color, address_color) = if selected {
@@ -740,7 +758,7 @@ fn paint_net(c: &Paint<'_>, net: &NetDrawing, top_left: Pos2) -> Option<XrefKey>
                     &s.address,
                     address_color,
                 );
-                if coil {
+                if coil.is_some() {
                     if let Some(c) = doc.symbol(b.address).filter(|c| !c.comment.is_empty()) {
                         label(
                             p,
@@ -846,14 +864,35 @@ fn paint_sheet(p: &egui::Painter, pal: &Palette, origin: Pos2, layout: &LadderLa
 }
 
 /// A contact `-| |-` / `-|/|-` or a coil `-( )-` across cell `r`.
-fn paint_element(p: &egui::Painter, s: &Style, r: Rect, coil: bool, negated: bool, selected: bool) {
+/// Draw a contact, or a coil of the given kind, centred in `r`.
+fn paint_element(
+    p: &egui::Painter,
+    s: &Style,
+    r: Rect,
+    kind: Option<CoilKind>,
+    negated: bool,
+    selected: bool,
+) {
     let c = r.center();
+    let coil = kind.is_some();
+    // SET and RST coils carry their letter inside.
+    let letter = match kind {
+        Some(CoilKind::Set) => Some("S"),
+        Some(CoilKind::Reset) => Some("R"),
+        _ => None,
+    };
+    let put_letter = |color: Color32| {
+        if let Some(t) = letter {
+            p.text(c, Align2::CENTER_CENTER, t, s.address.clone(), color);
+        }
+    };
     if s.modern.is_none() {
         let (l, rt) = (c.x - SYMBOL_HALF, c.x + SYMBOL_HALF);
         p.line_segment([pos2(r.left(), c.y), pos2(l, c.y)], s.line);
         p.line_segment([pos2(rt, c.y), pos2(r.right(), c.y)], s.line);
         if coil {
             p.circle_stroke(c, SYMBOL_HALF + 1.0, s.line);
+            put_letter(s.line.color);
             if negated {
                 p.line_segment([pos2(l, c.y + 7.0), pos2(rt, c.y - 7.0)], s.line);
             }
@@ -900,6 +939,7 @@ fn paint_element(p: &egui::Painter, s: &Style, r: Rect, coil: bool, negated: boo
             stroke,
         ));
         p.add(egui::Shape::line(arc(right_center, -alpha), stroke));
+        put_letter(ink);
         let (l, rt) = (left_center - RAD, right_center + RAD);
         p.line_segment([pos2(r.left(), c.y), pos2(l, c.y)], s.line);
         p.line_segment([pos2(rt, c.y), pos2(r.right(), c.y)], s.line);

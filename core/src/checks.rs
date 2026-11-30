@@ -3,7 +3,8 @@
 
 use crate::{Address, CrossReference, Program, Symbol, UseKind, XrefKey};
 
-/// Bit addresses written by more than one coil, with the nets of the coils.
+/// Bit addresses written by more than one `WRT` coil, with the nets of the
+/// coils. `SET`/`RST` pairs write a bit in several places by design.
 pub fn multiple_coils(xref: &CrossReference) -> Vec<(Address, Vec<u32>)> {
     xref.entries
         .iter()
@@ -37,7 +38,7 @@ pub fn read_never_written(
             if a.bit.is_none() || set_outside(*a) {
                 return None;
             }
-            if uses.iter().any(|u| u.kind == UseKind::Coil) {
+            if uses.iter().any(|u| u.kind.writes()) {
                 return None;
             }
             let mut nets: Vec<u32> = uses

@@ -10,7 +10,7 @@ use crate::le::{bytes, i32_at, u16_at, u32_at};
 
 /// Magic word at offset 0x08 (`5A A5`).
 pub const MAGIC: u16 = 0xA55A;
-/// Size of one symbol table entry.
+/// Size of one RB2 symbol table entry.
 pub const SYMBOL_ENTRY_LEN: usize = 10;
 
 /// Section locations read from the header.
@@ -23,6 +23,8 @@ pub struct Header {
     /// Message text, stored byte-reversed.
     pub messages: Range<usize>,
     pub symbols: usize,
+    /// Size of one symbol table entry.
+    pub symbol_entry_len: usize,
     /// Number of bit-address symbols; byte-address symbols follow them.
     pub bit_symbols: usize,
     pub byte_symbols: usize,
@@ -32,7 +34,13 @@ pub struct Header {
 }
 
 impl Header {
+    /// Parse a header whose symbol table has RB2 entries.
     pub fn parse(image: &[u8]) -> Result<Self, Error> {
+        Self::parse_with(image, SYMBOL_ENTRY_LEN)
+    }
+
+    /// Parse a header whose symbol table entries are `entry_len` bytes.
+    pub fn parse_with(image: &[u8], entry_len: usize) -> Result<Self, Error> {
         let magic = u16_at(image, 0x08)?;
         if magic != MAGIC {
             return Err(Error::BadMagic(magic));
@@ -59,11 +67,11 @@ impl Header {
         let bit_end = ptr(0x38)?;
         if Some(bit_end)
             != bit_symbols
-                .checked_mul(SYMBOL_ENTRY_LEN)
+                .checked_mul(entry_len)
                 .and_then(|n| n.checked_add(symbols))
         {
             return Err(Error::BadHeader(format!(
-                "symbol table end {bit_end:#x} != start {symbols:#x} + {bit_symbols} x {SYMBOL_ENTRY_LEN}"
+                "symbol table end {bit_end:#x} != start {symbols:#x} + {bit_symbols} x {entry_len}"
             )));
         }
 
@@ -79,6 +87,7 @@ impl Header {
             message_index: ptr(0x20)?,
             messages,
             symbols,
+            symbol_entry_len: entry_len,
             bit_symbols,
             byte_symbols: ptr(0x3C)?,
             comments,
@@ -90,7 +99,7 @@ impl Header {
 
     /// Byte range of the whole symbol table (bit and byte entries).
     pub fn symbol_table(&self) -> Range<usize> {
-        let len = (self.bit_symbols + self.byte_symbols) * SYMBOL_ENTRY_LEN;
+        let len = (self.bit_symbols + self.byte_symbols) * self.symbol_entry_len;
         self.symbols..self.symbols + len
     }
 

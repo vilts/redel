@@ -2,7 +2,7 @@
 //! with both versions of a changed net drawn side by side.
 
 use eframe::egui::{self, Color32, RichText};
-use fanuc_pmc::ladder::{RB2_TABLES, mnemonic};
+use fanuc_pmc::ladder::mnemonic;
 use redel_core::diff::{self, Edit, NetChange, SymbolChange};
 
 use crate::document::Document;
@@ -248,7 +248,7 @@ fn instruction_diff(
             .map(|net| {
                 net.instructions
                     .iter()
-                    .map(|i| mnemonic(&i.op, &RB2_TABLES))
+                    .map(|i| mnemonic(&i.op, doc.rom.tables()))
                     .collect()
             })
             .unwrap_or_default()

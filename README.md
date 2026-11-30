@@ -4,7 +4,7 @@ A viewer for PLC ladder programs stored in ROM images: an open-source replacemen
 
 It runs in the browser (Rust compiled to WebAssembly) or as a desktop program. The ROM file you open is read on your own computer and never uploaded.
 
-**Supports FANUC PMC-RB2 ROMs** (Series 16 controls). More PMC types, and other PLC brands, can be added later as separate format modules.
+**Supports FANUC PMC-RB2 ROMs** (Series 16 controls) and **30i-series PMC memory-card saves** (seen on a 31i-A). More PMC types, and other PLC brands, can be added later as separate format modules.
 
 ## Features
 
@@ -20,7 +20,7 @@ It runs in the browser (Rust compiled to WebAssembly) or as a desktop program. T
 - **Looks**: Modern (default) or Classic, each light or dark, following the system theme unless you pick one.
 - **Export**: ladder diagram as PDF (A4), listing as text, symbols, cross-reference, alarms and I/O list as CSV, I/O list as PDF.
 
-Accepted files: ROM writer card-record files (80-byte records), Motorola S-record files punched out from the control, and raw ROM images; and, once a ROM is open, a PMC parameter backup in tape format.
+Accepted files: ROM writer card-record files (80-byte records), Motorola S-record files punched out from the control, raw ROM images, and 30i-series PMC ladder files saved to a memory card (`PMC1.000` and similar); and, once an RB2 ROM is open, a PMC parameter backup in tape format. On 30i-series files a few address classes are not identified yet; they show with placeholder letters listed on the Info tab.
 
 ## Use it
 
@@ -45,11 +45,11 @@ cd viewer && trunk serve --release         # http://127.0.0.1:8080
 | Crate | Purpose |
 | --- | --- |
 | `core` (`redel-core`) | Brand-neutral program model: addresses, nets, rung structure, layout, cross-reference |
-| `fanuc-pmc` | ROM containers and the PMC-RB2 decoder |
+| `fanuc-pmc` | ROM containers, the PMC-RB2 decoder and the 30i-series decoder |
 | `fanuc-printout` | Parser for FAPT LADDER-style text printouts, used to check the decoder |
 | `viewer` | The desktop and web user interface |
 
-The RB2 ROM format is described in [docs/rb2-rom-format.md](docs/rb2-rom-format.md), with each fact marked as verified or inferred. Ideas not built yet are in [docs/roadmap.md](docs/roadmap.md).
+The RB2 ROM format is described in [docs/rb2-rom-format.md](docs/rb2-rom-format.md) and the 30i-series memory-card format in [docs/31i-pmc-format.md](docs/31i-pmc-format.md), with each fact marked as verified or inferred. Ideas not built yet are in [docs/roadmap.md](docs/roadmap.md).
 
 ## Test data
 

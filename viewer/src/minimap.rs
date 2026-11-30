@@ -208,7 +208,7 @@ fn draw(layout: &LadderLayout, size: (usize, usize), weak: Color32) -> ColorImag
             let mid = row_y(cell.row) + CELL.y / 2.0;
             match cell.kind {
                 CellKind::Wire => fill(x0, mid, x1, mid, wire),
-                CellKind::Contact(_) | CellKind::Coil(_) => {
+                CellKind::Contact(_) | CellKind::Coil(..) => {
                     fill(x0, mid, x1, mid, wire);
                     let c = (x0 + x1) / 2.0;
                     fill(c - 14.0, mid - 12.0, c + 14.0, mid + 12.0, element);

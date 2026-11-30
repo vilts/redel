@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use fanuc_pmc::ladder::{RB2_TABLES, mnemonic, numbered_resource};
+use fanuc_pmc::ladder::{mnemonic, numbered_resource};
 use fanuc_pmc::params::{PmcParams, format_millis};
 use fanuc_pmc::rom::{self, Rom};
 use redel_core::{Address, CrossReference, FunctionCall, Op, Param, XrefKey};
@@ -42,14 +42,18 @@ impl Document {
             listing.push(ListingRow::Net { number: net.number });
             for ins in &net.instructions {
                 let operand = match &ins.op {
-                    Op::Load(b) | Op::LoadPush(b) | Op::And(b) | Op::Or(b) | Op::Out(b) => {
-                        Some(b.address)
-                    }
+                    Op::Load(b)
+                    | Op::LoadPush(b)
+                    | Op::And(b)
+                    | Op::Or(b)
+                    | Op::Out(b)
+                    | Op::Set(b)
+                    | Op::Reset(b) => Some(b.address),
                     _ => None,
                 };
                 listing.push(ListingRow::Instruction {
                     step: ins.step,
-                    text: mnemonic(&ins.op, &RB2_TABLES),
+                    text: mnemonic(&ins.op, rom.tables()),
                     operand,
                 });
             }

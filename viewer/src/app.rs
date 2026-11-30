@@ -162,6 +162,7 @@ impl ViewerApp {
             Ok(doc) => {
                 self.ladder = Some(LadderLayout::new(&doc));
                 self.ladder_state = LadderState::default();
+                self.ladder_state.scroll_to_top();
                 self.selection = None;
                 self.findings = None;
                 self.io.reset();
@@ -836,6 +837,7 @@ fn info_view(ui: &mut egui::Ui, doc: &Document) {
                     ContainerKind::Cards => "80-byte card records",
                     ContainerKind::SRecord => "Motorola S-records",
                     ContainerKind::Raw => "raw image",
+                    ContainerKind::MemoryCard => "PMC memory-card save",
                 }
                 .to_string(),
             ),
@@ -845,7 +847,14 @@ fn info_view(ui: &mut egui::Ui, doc: &Document) {
             ("Steps", p.steps().to_string()),
             (
                 "Symbols",
-                format!("{} ({symbols_with_comment} with comment)", p.symbols.len()),
+                match rom.undecoded_symbols {
+                    0 => format!("{} ({symbols_with_comment} with comment)", p.symbols.len()),
+                    n => format!(
+                        "{} ({symbols_with_comment} with comment); {n} more in an address class not \
+                         decoded yet",
+                        p.symbols.len()
+                    ),
+                },
             ),
             ("PMC parameters", params),
         ];
@@ -859,6 +868,25 @@ fn info_view(ui: &mut egui::Ui, doc: &Document) {
                     ui.end_row();
                 }
             });
+
+        if rom.kind == fanuc_pmc::rom::PmcKind::Series30i {
+            ui.add_space(12.0);
+            ui.heading("Placeholder areas");
+            ui.label(
+                "These letters stand for address classes of this PMC type that are not \
+                 identified yet. No FANUC area uses them.",
+            );
+            egui::Grid::new("placeholders")
+                .num_columns(2)
+                .striped(true)
+                .show(ui, |ui| {
+                    for (letter, class) in fanuc_pmc::series30i::PLACEHOLDER_AREAS {
+                        ui.monospace(letter.to_string());
+                        ui.label(*class);
+                        ui.end_row();
+                    }
+                });
+        }
     });
 }
 

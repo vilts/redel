@@ -1,6 +1,6 @@
 //! Text search over symbols, alarm messages and instructions.
 
-use fanuc_pmc::ladder::{RB2_TABLES, mnemonic};
+use fanuc_pmc::ladder::mnemonic;
 use redel_core::{Address, Op, Param};
 
 use crate::document::Document;
@@ -69,7 +69,13 @@ pub fn search(doc: &Document, query: &str) -> Vec<Hit> {
     for net in &p.nets {
         for ins in &net.instructions {
             let addresses: Vec<Address> = match &ins.op {
-                Op::Load(b) | Op::LoadPush(b) | Op::And(b) | Op::Or(b) | Op::Out(b) => {
+                Op::Load(b)
+                | Op::LoadPush(b)
+                | Op::And(b)
+                | Op::Or(b)
+                | Op::Out(b)
+                | Op::Set(b)
+                | Op::Reset(b) => {
                     vec![b.address]
                 }
                 Op::Function(f) => f
@@ -82,7 +88,7 @@ pub fn search(doc: &Document, query: &str) -> Vec<Hit> {
                     .collect(),
                 Op::AndBlock | Op::OrBlock => Vec::new(),
             };
-            let mut text = mnemonic(&ins.op, &RB2_TABLES);
+            let mut text = mnemonic(&ins.op, doc.rom.tables());
             let names: Vec<&str> = addresses
                 .iter()
                 .filter_map(|a| doc.symbol(*a).map(|s| s.name.as_str()))

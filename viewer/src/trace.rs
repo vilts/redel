@@ -13,7 +13,7 @@ pub fn coils<'a>(doc: &'a Document, key: &XrefKey) -> Vec<&'a Use> {
     doc.xref
         .uses(key)
         .iter()
-        .filter(|u| u.kind == UseKind::Coil)
+        .filter(|u| u.kind.writes())
         .collect()
 }
 

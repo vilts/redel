@@ -24,6 +24,10 @@ pub enum UseKind {
         negated: bool,
     },
     Coil,
+    /// A `SET` coil.
+    Set,
+    /// A `RST` coil.
+    Reset,
     /// Parameter `index` (0-based) of a functional instruction, or the
     /// instruction's own numbered resource.
     Function {
@@ -31,6 +35,13 @@ pub enum UseKind {
         name: String,
         index: Option<usize>,
     },
+}
+
+impl UseKind {
+    /// Whether the use writes the bit: a coil of any kind.
+    pub fn writes(&self) -> bool {
+        matches!(self, Self::Coil | Self::Set | Self::Reset)
+    }
 }
 
 /// One use.
@@ -70,6 +81,8 @@ impl CrossReference {
                         UseKind::Contact { negated: b.negated },
                     ),
                     Op::Out(b) => add(XrefKey::Address(b.address), UseKind::Coil),
+                    Op::Set(b) => add(XrefKey::Address(b.address), UseKind::Set),
+                    Op::Reset(b) => add(XrefKey::Address(b.address), UseKind::Reset),
                     Op::AndBlock | Op::OrBlock => {}
                     Op::Function(f) => {
                         let kind = |index| UseKind::Function {

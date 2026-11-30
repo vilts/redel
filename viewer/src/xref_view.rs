@@ -52,6 +52,8 @@ pub fn kind_text(kind: &UseKind) -> String {
         UseKind::Contact { negated: false } => "contact".into(),
         UseKind::Contact { negated: true } => "contact, inverted".into(),
         UseKind::Coil => "coil".into(),
+        UseKind::Set => "set coil".into(),
+        UseKind::Reset => "reset coil".into(),
         UseKind::Function {
             number,
             name,
@@ -262,7 +264,7 @@ fn uses_panel_modern(
                     );
                 }
                 let section = |k: &UseKind| match k {
-                    UseKind::Coil => 0,
+                    UseKind::Coil | UseKind::Set | UseKind::Reset => 0,
                     UseKind::Contact { .. } => 1,
                     UseKind::Function { .. } => 2,
                 };
@@ -314,7 +316,7 @@ fn use_row(ui: &mut egui::Ui, pal: &Palette, u: &Use) -> egui::Response {
     let y = rect.center().y;
     let mark = egui::pos2(rect.left() + 14.0, y);
     match u.kind {
-        UseKind::Coil => {
+        UseKind::Coil | UseKind::Set | UseKind::Reset => {
             p.rect_filled(
                 egui::Rect::from_center_size(mark, egui::vec2(8.0, 8.0)),
                 2.0,
@@ -348,6 +350,8 @@ fn use_row(ui: &mut egui::Ui, pal: &Palette, u: &Use) -> egui::Response {
         UseKind::Contact { negated: true } => "contact, inverted".to_owned(),
         UseKind::Contact { negated: false } => "contact".to_owned(),
         UseKind::Coil => "coil".to_owned(),
+        UseKind::Set => "set coil".to_owned(),
+        UseKind::Reset => "reset coil".to_owned(),
         UseKind::Function {
             number,
             name,

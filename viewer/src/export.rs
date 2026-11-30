@@ -2,9 +2,9 @@
 
 use std::fmt::Write as _;
 
-use fanuc_pmc::ladder::{RB2_TABLES, format_param, mnemonic};
+use fanuc_pmc::ladder::{format_param, mnemonic};
 use redel_core::layout::{CellKind, FUNCTION_LINES_PER_ROW};
-use redel_core::{Diagram, Op, Param, Rung, UseKind, XrefKey};
+use redel_core::{CoilKind, Diagram, Op, Param, Rung, UseKind, XrefKey};
 
 use crate::document::Document;
 use crate::io_view::{io_rows, io_text};
@@ -261,6 +261,8 @@ pub fn xref_csv(doc: &Document) -> String {
                 UseKind::Contact { negated: false } => "contact".to_string(),
                 UseKind::Contact { negated: true } => "contact inverted".to_string(),
                 UseKind::Coil => "coil".to_string(),
+                UseKind::Set => "set coil".to_string(),
+                UseKind::Reset => "reset coil".to_string(),
                 UseKind::Function {
                     number,
                     name,
@@ -316,11 +318,15 @@ pub fn listing_text(doc: &Document) -> String {
     for net in &p.nets {
         let _ = writeln!(out, "\nN{:05}", net.number);
         for ins in &net.instructions {
-            let text = mnemonic(&ins.op, &RB2_TABLES);
+            let text = mnemonic(&ins.op, doc.rom.tables());
             let operand = match &ins.op {
-                Op::Load(b) | Op::LoadPush(b) | Op::And(b) | Op::Or(b) | Op::Out(b) => {
-                    Some(b.address)
-                }
+                Op::Load(b)
+                | Op::LoadPush(b)
+                | Op::And(b)
+                | Op::Or(b)
+                | Op::Out(b)
+                | Op::Set(b)
+                | Op::Reset(b) => Some(b.address),
                 _ => None,
             };
             let sym = operand.and_then(|a| doc.symbol(a));
@@ -530,11 +536,27 @@ fn draw_diagram(pdf: &mut Pdf, doc: &Document, d: &Diagram, x0: f32, y0: f32, sc
         let half = 4.0 * scale;
         match cell.kind {
             CellKind::Wire => {}
-            CellKind::Contact(b) | CellKind::Coil(b) => {
+            CellKind::Contact(b) | CellKind::Coil(b, _) => {
                 pdf.line(l, y, c - half, y, line);
                 pdf.line(c + half, y, r, y, line);
-                if matches!(cell.kind, CellKind::Coil(_)) {
+                if let CellKind::Coil(_, kind) = cell.kind {
                     pdf.circle(c, y, half + 0.5, line);
+                    let letter = match kind {
+                        CoilKind::Set => "S",
+                        CoilKind::Reset => "R",
+                        CoilKind::Write => "",
+                    };
+                    if !letter.is_empty() {
+                        let small = size * 0.8;
+                        pdf.text(
+                            c,
+                            y - small / 2.0,
+                            small,
+                            Font::Regular,
+                            Align::Center,
+                            letter,
+                        );
+                    }
                     if let Some(s) = doc.symbol(b.address).filter(|s| !s.comment.is_empty()) {
                         pdf.text(
                             right + 5.0,

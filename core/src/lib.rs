@@ -14,6 +14,6 @@ pub mod xref;
 pub use address::{Address, AddressError, Area};
 pub use layout::Diagram;
 pub use program::{BitOperand, FunctionCall, InfoField, Instruction, Net, Op, Param, Program};
-pub use rung::{Logic, Rung, RungError};
+pub use rung::{Coil, CoilKind, Logic, Rung, RungError};
 pub use symbol::{Message, Symbol};
 pub use xref::{CrossReference, Use, UseKind, XrefKey};

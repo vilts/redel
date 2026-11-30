@@ -21,6 +21,10 @@ pub fn describe(a: Address) -> Option<&'static str> {
         'D' => "data table, set in the PMC parameters",
         'T' => "timer preset, set in the PMC parameters",
         'C' => "counter, set in the PMC parameters",
+        'P' => "subprogram",
+        'L' => "label",
+        // 30i-series classes not identified yet (series30i::PLACEHOLDER_AREAS).
+        'B' | 'H' | 'J' | 'Q' | 'U' | 'V' | 'W' => "area not identified yet (placeholder letter)",
         _ => return None,
     })
 }
@@ -31,6 +35,9 @@ pub fn describe(a: Address) -> Option<&'static str> {
 pub fn set_outside_ladder(a: Address) -> bool {
     match a.area.letter() {
         'X' | 'F' | 'K' | 'D' | 'T' | 'C' => true,
+        // 30i-series placeholders the ladder only reads: likely system
+        // relays (Q) and inputs (W).
+        'Q' | 'W' => true,
         'R' => a.byte >= SYSTEM_RELAYS,
         _ => false,
     }
@@ -64,7 +71,8 @@ mod tests {
     fn known_areas() {
         assert_eq!(describe(a("X1008.4")), Some("input from the machine"));
         assert_eq!(describe(a("R9000.0")), Some("system relay, set by the PMC"));
-        assert_eq!(describe(a("Q1.0")), None);
+        assert_eq!(describe(a("S1.0")), None);
+        assert!(describe(a("U1.0")).is_some_and(|d| d.contains("placeholder")));
         assert!(set_outside_ladder(a("F1.0")) && set_outside_ladder(a("R9000.1")));
         assert!(!set_outside_ladder(a("R70.0")));
         assert_eq!(io(a("X1008.4")), Some(Io::Input));

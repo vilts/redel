@@ -104,8 +104,12 @@ pub enum Op {
     AndBlock,
     /// Pop a block and combine it in parallel with the current result.
     OrBlock,
-    /// Write the current result to a coil.
+    /// Write the current result to a coil (inverted if negated).
     Out(BitOperand),
+    /// Set a bit when the current result is 1; it stays set.
+    Set(BitOperand),
+    /// Reset a bit when the current result is 1.
+    Reset(BitOperand),
     /// Functional instruction (timer, arithmetic, jump, …).
     Function(FunctionCall),
 }
@@ -120,7 +124,7 @@ pub struct FunctionCall {
     /// Parameters, one step each.
     pub params: Vec<Param>,
     /// Extra stored words that are not parameters (e.g. jump distances).
-    pub hidden: Vec<u16>,
+    pub hidden: Vec<u32>,
 }
 
 /// A functional-instruction parameter.
