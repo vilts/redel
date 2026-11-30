@@ -43,7 +43,8 @@ program number and edition.
 | Symbol address encoding (G / F) | Solved: flat bit address, 18/18 anchors verified | High |
 | Symbol address encoding (R / X / Y / A / K) | Solved, checked on the control's screen | High |
 | Symbol address encoding (P, L) | Inferred from use (SP/CALL operands, label records) | Medium |
-| Other address classes (0x30, 0x40, 0x70, 0x80, 0xA0, 0xE0) | Open; shown with placeholder letters | Low |
+| Symbol address encoding (second I/O channel X200/Y200) | Solved, checked on the control's screen | High |
+| Other address classes (0x30, 0x40, 0x70, 0x80, 0xA0) | Open; shown with placeholder letters | Low |
 | Ladder code | Solved: all 33 893 words decode; 3 633 nets all replay as rungs | High |
 | Functional instruction names | 30 functions; layouts fit every use, names by SUB number | Medium |
 | PMC parameter tape file | Solved: plain `N6xxxxx Pnnn`; area map below | High |
@@ -196,12 +197,12 @@ The other classes, checked against the control's PMC SIGNAL STATUS screen
 | `0x0060` | 19 | K | `lo` | K0 on screen |
 | `0x003c` | 14 | P (inferred) | `lo` (byte) | operand of every SP and CALL; record type 0xFF |
 | `0x0038` | 8 | L (inferred) | `lo` (byte) | label-like names; record type 0xFE |
-| `0x00e0` | 174 | placeholder V / W | as X/Y, with a copy bank | spindle-unit signals; maybe 2nd I/O channel |
+| `0x00e0` | 174 | Y200 then X200 | as `0x00d0`, from byte 200 | second I/O channel; two bytes each of X200 and Y200 on screen |
 | `0x00a0` | 53 | placeholder U | `lo` | settings-like bits; data-table style in SUB operands |
 | `0x0030` | 1 | placeholder Q | `lo` | PMC status bit; only ever read |
 | `0x0040`, `0x0070`, `0x0080` | 0 | placeholders H, J, B | `lo` | only in the ladder |
 
-The placeholder letters (B H J Q U V W) are used by no FANUC area; redel lists
+The placeholder letters (B H J Q U) are used by no FANUC area; redel lists
 them on the Info tab so they are never taken for real addresses.
 
 So output-side areas come first and input-side areas follow (G before F, Y before
@@ -247,7 +248,7 @@ come in pairs on the same bits. With this table all 3 633 nets replay into valid
 
 The second-level ladder (after END1) reads X and F through copies at a fixed
 offset: X at bit 0x1000 instead of 0x400, F at 0x3000 instead of 0x1800 (the
-`0x00e0` class has the same X-style copy). 2 853 of 2 858 such X reads and
+second I/O channel, class `0x00e0`, has the same X copy). 2 853 of 2 858 such X reads and
 927 of 955 F reads land on a named symbol once mapped back; level 1 reads the
 banks directly. redel maps the copies back to the plain addresses.
 
@@ -325,8 +326,8 @@ and the same idea, so the existing parameter reader is a good starting point.
 ## Next steps
 
 1. Identify the placeholder classes on the CNC's signal-status screen by
-   searching one symbol from each. Candidates: D or E for 0xA0, a second I/O
-   channel for 0xE0, system relays for 0x30.
+   searching one symbol from each. Candidates: D or E for 0xA0, system relays
+   for 0x30.
 2. Confirm P and L numbering (byte = bit number / 8) against the control's
    subprogram list.
 3. The PMC parameter file (`N6xxxxx`) reader; the area map below is inferred.

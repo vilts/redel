@@ -14,7 +14,8 @@
 //!
 //! An address is a class in its upper 16 bits and a bit number in its
 //! lower 16 bits. G, F, X, Y, R, A and K were checked against the CNC's
-//! PMC signal-status screen; P and L are inferred; the rest get
+//! PMC signal-status screen (X/Y in two I/O channels); P and L are
+//! inferred; the rest get
 //! [`PLACEHOLDER_AREAS`]. See `docs/31i-pmc-format.md`.
 
 use redel_core::{Address, Area, Symbol};
@@ -50,24 +51,24 @@ pub const PLACEHOLDER_AREAS: &[(char, &str)] = &[
     ('J', "class 0x70"),
     ('B', "class 0x80"),
     ('U', "class 0xA0 (internal area, E or D?)"),
-    ('V', "class 0xE0, lower half (outputs?)"),
-    ('W', "class 0xE0, upper half (inputs?)"),
 ];
 
 /// Decode a 32-bit address, as stored in the symbol table and the ladder.
 /// `byte` asks for a byte address, which must then start on a bit 0.
 /// Returns `None` for unknown classes and ranges.
 ///
-/// The second-level ladder reads input banks through synchronised copies
-/// at a fixed offset (X at 0x1000, F at 0x3000); those decode to the same
-/// address as the bank itself.
+/// X and Y come in I/O channels: class 0xD0 is X0/Y0 onwards, class 0xE0
+/// X200/Y200 onwards. The second-level ladder reads input banks through
+/// synchronised copies at a fixed offset (X at 0x1000, F at 0x3000); those
+/// decode to the same address as the bank itself.
 pub fn decode_address(raw: u32, byte: bool) -> Option<Address> {
     let class = raw >> 16;
     let n = raw & 0xFFFF;
-    let pair = |out: char, inp: char| match n {
-        0x000..0x400 => Some((out, n)),
-        0x400..0x800 => Some((inp, n - 0x400)),
-        0x1000..0x1400 => Some((inp, n - 0x1000)),
+    // Y then X (bit numbers), from byte `first` of the channel.
+    let io = |first: u32| match n {
+        0x000..0x400 => Some(('Y', 8 * first + n)),
+        0x400..0x800 => Some(('X', 8 * first + n - 0x400)),
+        0x1000..0x1400 => Some(('X', 8 * first + n - 0x1000)),
         _ => None,
     };
     let (letter, bit) = match class {
@@ -81,8 +82,8 @@ pub fn decode_address(raw: u32, byte: bool) -> Option<Address> {
         0x0070 => ('J', n),
         0x0080 => ('B', n),
         0x00A0 => ('U', n),
-        0x00D0 => pair('Y', 'X')?,
-        0x00E0 => pair('V', 'W')?,
+        0x00D0 => io(0)?,
+        0x00E0 => io(200)?,
         0x0140 => match n {
             0x0000..0x1800 => ('G', n),
             0x1800..0x3000 => ('F', n - 0x1800),
@@ -232,9 +233,10 @@ mod tests {
         // Synchronised copies of the input banks.
         assert_eq!(addr(0x00D0_1011, false), "X2.1");
         assert_eq!(addr(0x0140_3006, false), "F0.6");
-        // Inferred and placeholder classes.
+        // Second I/O channel; inferred and placeholder classes.
         assert_eq!(addr(0x003C_0008, true), "P1");
-        assert_eq!(addr(0x00E0_0405, false), "W0.5");
+        assert_eq!(addr(0x00E0_0405, false), "X200.5");
+        assert_eq!(addr(0x00E0_0028, true), "Y205");
         // Unknown class or range, and A below its base.
         assert_eq!(addr(0x0050_0000, false), "-");
         assert_eq!(addr(0x00D0_0900, false), "-");
