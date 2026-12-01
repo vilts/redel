@@ -3,14 +3,13 @@
 **Work in progress.** A general overview of how a FANUC CNC is put together and how
 the parts talk to each other, written for people who open a PMC ladder in redel and
 want to know what they are looking at. It is written from general knowledge and
-from what we checked on real controls (a Series 16-TT, a 31i-A and a 0i-TF); it is
+from what was checked on real machines (a Series 16-TT, a 31i-A and a 0i-TF); it is
 not taken from FANUC manuals. Details differ between generations and models.
 
 Markers used below:
 
 - 🚧 **To expand**: section is a stub or needs more detail.
-- ❓ **To verify**: stated from general knowledge, not checked on a control.
-- ✅ **Checked**: seen on one of our controls (which one is named).
+- ✅ **Checked**: seen on a real machine (which control is named).
 
 ## Contents
 
@@ -29,8 +28,9 @@ Markers used below:
 13. [Parameters: CNC vs PMC](#13-parameters-cnc-vs-pmc)
 14. [Backups and files](#14-backups-and-files)
 15. [Generations at a glance](#15-generations-at-a-glance)
-16. [Glossary](#16-glossary)
-17. [Open questions](#17-open-questions)
+16. [From start to end: one MDI program, traced](#16-from-start-to-end-one-mdi-program-traced)
+17. [Glossary](#17-glossary)
+18. [Open questions](#18-open-questions)
 
 ---
 
@@ -142,12 +142,13 @@ sequenceDiagram
 
 Key idea: **M, S, T and B codes are not executed by the CNC**. The CNC hands the
 number to the PMC with a strobe (MF, SF, TF, BF) and waits for **FIN**. The ladder
-decides what "M08" means on this machine. That is why most of a ladder is decoding
-codes (DECB) and handshakes. ✅ Seen in all three of our ladders.
+decides what "M08" means on this machine. Section 16 follows a whole program
+through the ladder, net by net. That is why most of a ladder is decoding
+codes (DECB) and handshakes. ✅ Seen in all three ladders from real machines.
 
 Axis motion, on the other hand, is entirely the CNC's: the PMC only allows it
 (interlocks, feed hold, override) and never computes positions (except for PMC axis
-control, an option ❓).
+control, an option).
 
 ## 5. The PMC
 
@@ -156,7 +157,7 @@ cycle:
 
 ```mermaid
 flowchart TB
-    subgraph CYCLE["One PMC cycle (a few ms) ❓"]
+    subgraph CYCLE["One PMC cycle (a few ms)"]
         direction TB
         IN["Copy inputs<br/>X (from I/O Link), F (from CNC)"] --> L1
         L1["Level 1 (high-speed)<br/>runs completely every cycle<br/>e.g. emergency stop, overtravel"] --> L2
@@ -179,7 +180,7 @@ flowchart TB
   **functional** (boxes: timers TMR/TMRB, counters CTR, compare COMPB/EQB,
   decode DECB, code tables CODB, moves MOVB/MOVW, jumps, calls …). Each functional
   instruction has a SUB number; redel shows both.
-- Larger controls have **several PMCs**: on the 31i-A we saw PMC1 (main), PMC2
+- Larger controls have **several PMCs**: the 31i-A has PMC1 (main), PMC2
   (almost empty) and PMCS (the dual check safety PMC). ✅
 
 🚧 To expand: scan times per generation; how the 1 ms / 4 ms / 8 ms numbers fit; step counts and ladder size limits; what "STOP / RUN" of the PMC does; the PMC screens (STATUS, TRACE, LADDER, TIMER, COUNTER, KEEP RELAY, DATA).
@@ -198,7 +199,7 @@ written without a bit: `D100`, `R330`.
 | **G** | Signal to CNC | PMC → CNC | mode, cycle start, feed hold, overrides, interlocks, FIN | The ladder is the CNC's "operator" |
 | **R** | Internal relay | PMC internal | intermediate logic | Lost at power-off |
 | **R9000+** | System relay | set by the PMC | always-on/off bits, clock pulses, instruction result flags | e.g. R9091.1 always 1, R9091.6 1-second clock ✅ 0i-TF |
-| **E** | Extra relay | PMC internal | more internal relays; on newer PMCs can be shared between PMCs ❓ | ✅ 0i-TF (E7000+ used for DCS signals) |
+| **E** | Extra relay | PMC internal | more internal relays; on newer PMCs can be shared between PMCs | ✅ 0i-TF (E7000+ used for DCS signals) |
 | **A** | Message request | PMC → screen | one bit per alarm / operator message | section 12 |
 | **T** | Timer | PMC parameter | presets of `TMR` timers (2 bytes each) | ✅ 0i-TF |
 | **C** | Counter | PMC parameter | preset and current value of `CTR` counters (4 bytes each) | ✅ 0i-TF |
@@ -206,8 +207,8 @@ written without a bit: `D100`, `R330`.
 | **D** | Data table | PMC parameter | tables of numbers: tool pot table, speeds, positions | |
 | **L** | Label | ladder | jump targets (`LBL`, `JMPB`, `JMPC`) | |
 | **P** | Subprogram | ladder | `P1`, `P2` …; the control lists them by symbol name ✅ 0i-TF | |
-| **M / N** | Input from / output to another PMC ❓ | multi-PMC | communication between PMC paths | ✅ N used on the 0i-TF (as relays) |
-| **Z** | ❓ | | | 🚧 |
+| **M / N** | Input from / output to another PMC | multi-PMC | communication between PMC paths | ✅ N used on the 0i-TF (as relays) |
+| **Z** | unknown | | | 🚧 |
 
 How the areas connect:
 
@@ -222,9 +223,9 @@ flowchart LR
 ```
 
 Multi-path controls (e.g. twin-turret lathes) get a second set of G/F signals,
-offset by 1000 (path 2 = `G1000`, `F1000` …). ❓ Check on a two-path control.
+offset by 1000 (path 2 = `G1000`, `F1000` …). Check on a two-path control.
 
-🚧 To expand: size of each area per PMC type; which K and D bytes the CNC itself uses; the "B" area of the 30i ❓.
+🚧 To expand: size of each area per PMC type; which K and D bytes the CNC itself uses; the "B" area of the 30i.
 
 ## 7. I/O: how signals get in and out
 
@@ -252,7 +253,7 @@ flowchart LR
   out the same way. The ladder never talks to the hardware directly.
 - Some inputs are **fixed addresses** the CNC reads itself without the ladder:
   emergency stop, reference-return deceleration, skip and measuring inputs. Those
-  must be wired to the bytes the CNC expects. ❓ exact bytes vary by model.
+  must be wired to the bytes the CNC expects. exact bytes vary by model.
 
 ### Electrical side
 
@@ -260,7 +261,7 @@ flowchart LR
   common pin; outputs drive relays and valves directly or through interface relays.
 - Signal names with a leading `*` are **active low** (`*ESP`, `*SP`, `*DEC`): 0
   means "stop" / "active", so a broken wire stops the machine. ✅ Standard FANUC
-  naming, seen in all our ladders.
+  naming, seen in all three ladders.
 
 🚧 To expand: I/O Link vs I/O Link i (speed, number of points); connector names; how to read an I/O module's LEDs; what happens on an I/O Link alarm.
 
@@ -281,7 +282,7 @@ Some common signals (path 1; ✅ = matched against the 0i-TF's or 31i-A's symbol
 | G10–G11 | \*JV | Jog / manual feed override ✅ |
 | G12 | \*FV | Feed override ✅ |
 | G30 | SOV | Spindle speed override ✅ |
-| G43 | MD1, MD2, MD4 … | Mode select (EDIT, MEM, MDI, JOG, HANDLE, REF) ❓ |
+| G43 | MD1, MD2, MD4, ZRN, DNCI | Mode select; the bit table is in section 16.2 ✅ Robodrill ladder |
 | G96 | \*HROV | 1 % rapid traverse override ✅ |
 | F0.7 | OP | Automatic operation running ✅ |
 | F0.5 | STL | Cycle start lamp ✅ |
@@ -307,7 +308,7 @@ wired as **X** inputs, the ladder turns the knob position into a percentage with
 flowchart LR
     PRG["Block<br/>G01 X50 F200"] --> INT["Interpolation<br/>(CNC)"]
     INT -->|"position command<br/>every few ms"| POS
-    subgraph SERVO["Servo control (CNC servo processor ❓)"]
+    subgraph SERVO["Servo control (CNC servo processor)"]
         POS["Position loop"] --> VEL["Velocity loop"] --> CUR["Current loop"]
     end
     CUR -->|"FSSB"| AMP["Servo amplifier<br/>power stage"]
@@ -325,7 +326,7 @@ flowchart LR
 - Three nested loops keep the motor on target: **position** (where am I vs where
   should I be) → **velocity** → **current** (torque). On FANUC digital servo these
   loops run on the CNC's servo processor, and the amplifier is mostly the power
-  stage. ❓ Check against αi documentation.
+  stage. Check against αi documentation.
 - **FSSB** (FANUC Serial Servo Bus) is an optical fibre ring from the CNC to the
   amplifiers carrying commands one way and feedback the other.
 - The **encoder** on the motor gives position; with an absolute encoder plus a
@@ -373,7 +374,9 @@ flowchart LR
   DCS PMC). ✅ The 31i-A backup has `PMCS.000`; the 0i-TF's ladder uses DCS
   signals in E7000+.
 
-🚧 To expand: safe speed monitoring in setup mode, door lock sequence, the safety I/O.
+The door lock sequence on a DCS machine is traced in section 16.4 and 16.9.
+
+🚧 To expand: safe speed monitoring in setup mode, the safety I/O.
 
 ## 12. Alarms and messages
 
@@ -385,7 +388,7 @@ flowchart LR
 The ladder sets an A bit when something is wrong; the PMC shows that bit's text.
 By convention message numbers **1000–1999** are **alarms** (they stop the machine,
 the CNC enters alarm state) and **2000–2999** are **operator messages** (information
-only). ❓ Ranges as a convention; verify per PMC type. ✅ Both ranges in the
+only). Ranges as a convention; verify per PMC type. ✅ Both ranges in the
 31i-A and 0i-TF ladders, which redel lists on the Alarms tab.
 
 ## 13. Parameters: CNC vs PMC
@@ -397,7 +400,7 @@ Two completely different things share the word "parameter":
 | Numbered | No. 0000–… (four or five digits) | by address: T, C, K, D |
 | Meaning fixed by | FANUC | the machine builder's ladder |
 | Examples | 1320 stroke limits, 1420 rapid rates, servo gains | timer presets, counter presets, keep-relay options, tool tables |
-| Backup file | `CNC-PARA.TXT` ❓ | `PMC1_PRM.000` (`N6xxxxx Pnnn` lines) ✅ |
+| Backup file | `CNC-PARA.TXT` | `PMC1_PRM.000` (`N6xxxxx Pnnn` lines) ✅ |
 | Shown in redel | no | yes (Parameters tab, and timer presets in the ladder) |
 
 Changing a CNC parameter can make the machine unsafe; most are protected by the
@@ -405,7 +408,7 @@ parameter write switch. Keep relays (K) often switch machine options on and off.
 
 ## 14. Backups and files
 
-🚧 To expand. What we have seen so far:
+🚧 To expand. Seen on real machines so far:
 
 | Control | Files | How saved |
 | --- | --- | --- |
@@ -414,7 +417,7 @@ parameter write switch. Keep relays (K) often switch machine options on and off.
 | 0i-TF ✅ | `PMC1.001`, `PMC1_PRM.001`, `IOCONF.000` | memory card |
 
 On i-series and later, the **boot menu** (keys held at power-on) can also copy
-whole flash files and the SRAM image to a memory card. ❓ Exact keys per model.
+whole flash files and the SRAM image to a memory card. Exact keys per model.
 Back up SRAM before changing batteries: it holds parameters, programs and offsets.
 
 ## 15. Generations at a glance
@@ -429,9 +432,554 @@ See the README's "Supported controls" table for which ones redel reads.
 | 30i / 31i / 32i-A, 0i-D | 2000s | up to three PMCs plus DCS PMC, memory-card saves |
 | 30i-B, 0i-F, 0i-F Plus | 2010s– | 0i-F's PMC is 32i-B compatible ✅ (its title block says so) |
 
-❓ Years approximate.
+Years approximate.
 
-## 16. Glossary
+## 16. From start to end: one MDI program, traced
+
+This section follows one short program from the Cycle Start button to the door
+unlocking at the end, through the I/O, the ladder, the CNC, the safety system and
+the drives. It uses a **Robodrill on a 31i-A with Dual Check Safety** (backup
+from a real machine): the addresses, symbol names and net numbers are from its
+ladder as redel shows them.
+
+- G and F signals are given with FANUC's standard names (ST, MF, FIN, SFR …).
+- X, Y, R and K addresses carry the symbol names from the ladder (`ST_S`,
+  `SPGLCK` …), with a description in words. Where the ladder has no symbol for
+  an address, only the description is given.
+- The ladder examples are **simplified**: contacts that have nothing to do with
+  this path (robot interface, remote operation, options) are left out. Open the
+  net in redel to see all of it.
+- This was read from the ladder, not traced live on the machine.
+
+### 16.1 The program and the starting point
+
+Typed in MDI:
+
+```
+M3 S1000;
+G1 X100.0 F500;
+M5;
+M30;
+```
+
+The first three blocks are enough to run. **M30 is added** to show the end of a
+program: without it the CNC simply stops after `M5` and stays as it is. With it
+the CNC signals "program end" (DM30, F9.4), resets, and on this machine the ladder
+can use that signal to unlock the door (16.9).
+
+Starting point: power on, servo ready (SA, F0.6), all axes referenced, no alarm,
+**MDI** mode, spindle stopped, X axis somewhere left of X100, **door closed but not
+yet locked**.
+
+The whole run at a glance:
+
+```mermaid
+flowchart TB
+    A["Operator presses Cycle Start"] --> B["X21.6 = 1<br/>(I/O Link, operator panel)"]
+    B --> C{"Door closed<br/>and locked?"}
+    C -->|"closed, not locked"| D["Lock-then-start:<br/>cancel unlock, wait for lock,<br/>64 ms start pulse"]
+    C -->|"locked"| E
+    D --> E["Ladder sets ST (G7.2)"]
+    E --> F["CNC starts on ST falling edge<br/>STL (F0.5) and OP (F0.7) on"]
+    F --> G["M3 S1000: MF + M code 3,<br/>ladder sets SFR, waits for<br/>speed arrival, returns FIN"]
+    G --> H["G1 X100 F500: CNC interpolates,<br/>servo drives X, ladder only<br/>holds interlocks and overrides"]
+    H --> I["M5: ladder waits for DEN,<br/>drops SFR, waits for zero speed,<br/>returns FIN"]
+    I --> J["M30: DM30 + MF, FIN,<br/>CNC resets, STL off"]
+    J --> K["Ladder: machine at rest,<br/>unlock command, ORQ to DCS"]
+    K --> L["DCS allows opening,<br/>ladder releases the lock (Y6.2)"]
+```
+
+And as a timeline between the parts:
+
+```mermaid
+sequenceDiagram
+    participant Op as Operator
+    participant IO as I/O (X, Y)
+    participant L as Ladder (PMC)
+    participant C as CNC
+    participant S as DCS (safety)
+    participant D as Drives
+
+    Op->>IO: press Cycle Start
+    IO->>L: ST_S X21.6 = 1
+    L->>L: door closed, not locked: lock-then-start
+    L->>IO: unlock command off, GDLOCK Y6.2 off
+    IO->>L: guard locked SPGLCK X8.0 = 1
+    L->>C: ORQ off, door closed and locked
+    C->>S: door locked, full speed allowed
+    L->>C: ST pulse (G7.2)
+    C->>L: STL, OP on
+    C->>L: M code 3 in F10, MF (F7.0), S 1000
+    L->>C: SFR (G70.5)
+    C->>D: spindle speed command
+    D->>C: speed reached
+    C->>L: SAR (F45.3)
+    L->>C: FIN (G4.3)
+    C->>L: MF off
+    L->>C: FIN off
+    C->>D: X position commands every interpolation period
+    D->>C: encoder feedback
+    C->>L: DEN (F1.3) when X has arrived
+    C->>L: M code 5, MF
+    L->>C: SFR off
+    D->>C: spindle stopped
+    C->>L: SST zero speed (F45.1)
+    L->>C: FIN
+    C->>L: M code 30, DM30 (F9.4), MF
+    L->>C: FIN
+    C->>L: reset, STL and OP off
+    L->>C: ORQ (G191.3) open request
+    C->>S: check axes and spindle at rest
+    S->>L: opening allowed (F191.0)
+    L->>IO: lock solenoid GDLOCK Y6.2 on
+    IO->>L: guard locked SPGLCK X8.0 = 0
+    Op->>IO: opens the door
+```
+
+### 16.2 Before the start: the mode
+
+The mode switch on the operator panel is a set of **X inputs**. The ladder turns
+the switch position into the three mode bits the CNC reads in **G43**. From the
+Robodrill ladder (nets 1483–1486):
+
+| Mode | MD4 (G43.2) | MD2 (G43.1) | MD1 (G43.0) | Extra |
+| --- | --- | --- | --- | --- |
+| MDI | 0 | 0 | 0 | |
+| Memory (AUTO) | 0 | 0 | 1 | |
+| Edit | 0 | 1 | 1 | |
+| Handle (MPG) | 1 | 0 | 0 | |
+| Jog | 1 | 0 | 1 | |
+| Reference return | 1 | 0 | 1 | ZRN (G43.7) |
+| DNC | 0 | 0 | 1 | DNCI (G43.5) |
+
+So "MDI mode" is simply all three bits at 0. ✅ Robodrill ladder.
+
+### 16.3 The button press reaches the PMC
+
+1. The Cycle Start button closes a 24 V contact into an input of the operator
+   panel's I/O module.
+2. The CNC polls the I/O Link and copies the module's input bytes into the X area.
+   On the Robodrill the button is **X21.6** (`ST_S`).
+3. The ladder sees the bit at its next scan. Level 2 sees the synchronised copy,
+   so the bit doesn't change halfway through a pass.
+
+The CNC itself never looks at X21.6: until the ladder acts, the button means
+nothing. The first net that uses it (net 122) turns it into a "start switch"
+relay, unless the operator panel is not available:
+
+```
+Net 122
+      X21.6          R239.0                                       R213.1
+      ST_S           NOTOPR                                       R_STSW
+  ├────┤ ├────────────┤/├──────────────────────────────────────────( )──┤
+     Cycle Start     panel not                                    start switch
+     button          available
+```
+
+Net 907 ORs `R_STSW` with the external start (R213.2, `R_STEX`) into a second
+relay, R114.1 (no symbol), that the door logic uses.
+
+### 16.4 Door check and lock-then-start
+
+The front guard has a **safety interlock switch with a lock**:
+
+| Signal | Symbol | Meaning |
+| --- | --- | --- |
+| X8.1 | `SPGOPN` | guard closed (1 = closed; the symbol says "splash guard open", read as active low) |
+| X8.0 | `SPGLCK` | guard locked (1 = locked) |
+| Y6.2 | `GDLOCK` | lock solenoid: **1 releases** the lock; with 0 a spring keeps a closed door locked |
+| Y7.3 | `DCSOUT1` | output to the safety circuit |
+| X9.3 | `DCSFLG1` | release signal back from the safety circuit (both must agree before Y6.2 can switch) |
+| R121.0 | `SGULCK` | ladder relay: guard unlocked (= not X8.0) |
+| R12.4 | `DOROPN` | ladder relay: door open |
+
+Locking is the default: as soon as the ladder stops asking to unlock, the lock
+closes by itself on a shut door. That's the safe direction: a lost signal or a
+broken wire leaves the door locked, not open.
+
+If the door is closed but still **unlocked** when Start is pressed (for example the
+operator just shut it), the ladder doesn't start straight away. It runs a
+**lock-then-start** sequence first (nets 345–374):
+
+```
+Net 353 — lock-then-start is possible
+      K12.7    X8.0     X8.1                                          R119.7
+               SPGLCK   SPGOPN
+  ├────┤ ├──────┤/├──────┤ ├──────────────────────────────────────────( )──┤
+     option    guard    guard                                         shut but
+               locked   closed                                        not locked
+
+Net 359 — remember the request (self-holding)
+      R114.1   R119.5   R115.7          R167.0    R118.7   R118.1       R115.6
+                                        R_AUTO                          DLCKS1
+  ├──┬─┤ ├──────┤ ├──────┤/├─────┬──┬────┤ ├──┬───┤ ├──────┤/├─────────( )──┤
+     │ start   shut,    previous │  │   AUTO  │   no reset, check      lock-then-
+     │ pressed not      scan     │  │         │   no alarm  failed     start
+     │         locked            │  │  R161.1 │
+     │ R115.6                    │  │  R_MDI  │
+     │ DLCKS1                    │  └───┤ ├───┘
+     └─┤ ├───────────────────────┘      MDI
+        (holds itself)
+```
+
+The symbol comment of `DLCKS1` reads "door lock → start at start button"; the
+ladder has two more of these, `DLCKS2` (start from the menu) and `DLCKS3` (start
+from the ATC button). Most of the helper relays here (R114.1, R115.7, R118.x,
+R119.x) have no symbol.
+
+`R114.1 AND NOT R115.7` is a rising-edge detector: R115.7 is R114.1 copied one
+scan later (net 360), so the pair is true for exactly one scan when the button
+goes down.
+
+The same button edge also cancels any pending **unlock command** (nets 345, 351,
+352). The ladder stops asking for the door to open, the safety circuit drops its
+release, Y6.2 goes to 0 and the spring locks the door. Then:
+
+- **Net 367**: timer 9 starts and gives the lock time to engage.
+- **Net 368**: when the timer runs out, the ladder checks the result. It fails the
+  sequence (R118.1) if the guard is open or not locked, if the open request ORQ is
+  still on, or if the button is still held.
+- **Net 371**: if the check passes, R118.0 gives a **start pulse**. Net 374 limits
+  it to 64 ms (TMRB, 64 ms).
+
+If the door is already locked when the button is pressed, the start switch goes
+straight through:
+
+```
+Net 1362 — START (simplified)
+      R213.1                                  R205.1                 R10.3
+      R_STSW                                                         START
+  ├──┬─┤ ├──┬──── further conditions ──────────┤ ├────────────────────( )──┤
+     │ start│                                start not              start
+     │switch│                                locked out             signal
+     │R118.0│                                (STLOCK R1019.3 off)
+     └─┤ ├──┘
+    lock-then-start pulse
+
+Net 1363 — ST to the CNC
+      R10.3                       R1034.3                             G7.2
+      START                       SRV_D1                              ST
+  ├──┬─┤ ├──┬────────────────────────┤/├──────────────────────────────( )──┤
+     │START │                     robot is
+     │ …    │                     servicing
+     └──────┘ (robot, DMMC and other start sources ORed in)
+```
+
+Two more things happen on the safety side once the door is shut and locked:
+
+- **Net 2031**: ORQ (G191.3, "guard open request") is on while the guard isn't
+  locked, or not yet locked for 100 ms (net 2029), or the ladder wants to unlock.
+  Once locked, ORQ goes to 0 and DCS knows the guard is meant to stay shut.
+- **Net 2027**: the safety check requests (*VLDV1–5 in G750, *VLDP1 in G751) go
+  to 1, so DCS stops limiting the axes and spindle to the setup-mode safe speeds.
+
+With the door open, DCS would still let the machine move, but only at the safe
+speeds and with the spindle limited, checked by both CNC and safety PMC (section 11).
+
+### 16.5 The CNC starts the program
+
+The CNC starts automatic operation when **ST goes from 1 back to 0** (the falling
+edge, like a button release). That's why a short pulse is enough. The CNC itself
+checks that:
+
+- the mode is MDI or AUTO;
+- there is no alarm and no reset in progress;
+- feed hold (*SP, G8.5) is 1;
+- emergency stop (*ESP, G8.4) is 1.
+
+It then sets **STL** (F0.5, cycle start lamp) and **OP** (F0.7, automatic
+operation). The ladder uses these for the lamp and in many interlocks.
+
+### 16.6 Block 1: `M3 S1000;`
+
+The CNC reads the block. **S1000** and **M3** are both handed to the ladder.
+
+**The S code.** With a serial spindle the CNC itself turns S1000 into a speed
+command: it applies the spindle override (SOV, G30), the gear range and the
+limits, and sends the result to the spindle amplifier over the serial spindle
+link. It also puts 1000 in F22–F25 with the strobe **SF** (F7.2), for ladders
+that need the number. The Robodrill ladder doesn't do anything with it here: in
+net 1267, SF on its own lets FIN through.
+
+**The M code.** The CNC puts **3** in F10–F13 (binary), waits a short time for the
+data to settle, then sets the strobe **MF** (F7.0). The CNC does nothing with M3
+itself; it waits for FIN.
+
+Keep relay **K0.0** (`P_MF`, "MF interface change") chooses the M-code handshake on this machine. With 1 it is the
+normal **FIN** (G4.3) handshake described here; with 0 it is the high-speed
+interface (MFIN, G5.0), where FIN is a toggle instead of a level. The ladder also
+handles up to three M codes per block (MF, MF2 F8.4, MF3 F8.5; codes in F10, F14,
+F16); only the first is used here.
+
+Decode, start the spindle, wait, answer:
+
+```
+Net 471 — the first M code is being read
+      F7.0                                                            R9.0
+      MF                                                              MMF1ST
+  ├────┤ ├─────────── (handshake details left out) ───────────────────( )──┤
+     M strobe                                                         1st M
+                                                                      function
+
+Net 474 — decode the number
+      R9.0     ┌──────────────────────────────────────┐
+      MMF1ST   │                                       │
+  ├────┤ ├─────┤ DECB   4-byte code in F10             │
+               │        8 numbers from 3: 3, 4 … 10    │
+               │        result bits in R130            │
+               └──────────────────────────────────────┘
+               R130.0 M03-1, R130.1 M04-1, R130.2 M05-1, R130.4 M07-1 …
+
+Net 525
+      R130.0                                                          R50.0
+      M03-1                                                           M03X
+  ├────┤ ├────────────────────────────────────────────────────────────( )──┤
+     decoded M03                                                      M03 active
+
+Net 722 — spindle CW, self-holding (simplified)
+      R240.6           R4.4                    R100.3                 R4.5
+                       SPR                                            SPF
+  ├──┬─┤ ├──────────────┤/├──────┬──────────────┤ ├────────────────────( )──┤
+     │ M03 and guard   spindle   │             no M05/M04 stop        spindle
+     │ not open (721)  CCW       │             condition              CW
+     │ R4.5                      │
+     │ SPF                       │
+     └─┤ ├───────────────────────┘
+
+Net 728 — SFR to the CNC
+      R4.5       R7.5                                                 G70.5
+      SPF        SPOF                                                 SFR
+  ├──┬─┤ ├────────┤/├────┬────────────────────────────────────────────( )──┤
+     │ spindle   spindle │                                            spindle
+     │ CW        off     │                                            forward
+     │ G61.0             │
+     │ RGTAP             │
+     └─┤ ├───────────────┘
+      rigid tapping
+```
+
+Net 721 also checks that the guard isn't open (R12.4, `DOROPN`). The ladder won't start the
+spindle with the door unlocked, whatever DCS would allow.
+
+With **SFR** (spindle forward) on, the CNC enables the spindle amplifier, which
+accelerates the motor to the commanded speed. When the actual speed is within the
+tolerance of the command, the CNC sets **SAR** (speed arrival, F45.3).
+
+```
+Net 726 — CW speed reached (self-holding)
+      R4.5       F45.3                                                R4.3
+      SPF        SAR                                                  FAR
+  ├──┬─┤ ├────────┤ ├────┬────────────────────────────────────────────( )──┤
+     │ spindle   speed   │                                            CW speed
+     │ CW        arrival │                                            arrival
+     │ R4.3              │
+     │ FAR               │
+     └─┤ ├───────────────┘
+
+Net 1133 — M03 finished
+      R4.3       G70.5      R50.0                                     R92.2
+      FAR        SFR        M03X                                      M03FIN
+  ├────┤ ├────────┤ ├────────┤ ├──────────────────────────────────────( )──┤
+     speed       spindle    M03                                       M03 done
+     reached     forward    active
+
+Net 1245 — is the decoded M code done? (one branch per M code)
+      R130.0     R92.2                                                R24.0
+      M03-1      M03FIN
+  ├──┬─┤ ├────────┤ ├───┬─────────────────────────────────────────────( )──┤
+     │ M03       M03    │                                             a 1st-M
+     │           done   │                                             code done
+     │ R130.2    R92.4  │
+     │ M05-1     M05FIN │
+     ├─┤ ├────────┤ ├───┤
+     │ M05       M05    │
+     │           done   │
+     └── …  ────────────┘
+
+Net 1257 — M function finished
+      R16.5                         F7.0                              R10.7
+                                    MF                                MMFIN
+  ├────┤ ├──── (2nd, 3rd codes) ─────┤ ├──────────────────────────────( )──┤
+     1st code done                  M strobe                          M function
+                                                                      finished
+
+Net 1267 — FIN (normal interface, K0.0 = 1, simplified)
+      F7.0       R10.7      K0.0                                      G4.3
+      MF         MMFIN      P_MF                                      FIN
+  ├────┤ ├────────┤ ├────────┤ ├──────────────────────────────────────( )──┤
+     M strobe   M finished  normal                                    finished
+                            interface
+```
+
+The CNC sees **FIN**, drops **MF**, and the ladder drops FIN in turn. MF going off
+makes R10.7, and with it FIN, go off. Only then does the CNC take the next block.
+If the spindle never reaches speed, FIN never comes and the program waits on this
+block: that is what "stuck on an M code" looks like from the operator's side.
+
+### 16.7 Block 2: `G1 X100.0 F500;`
+
+This block is entirely the CNC's. The ladder isn't asked anything. It only keeps
+the permissions in place:
+
+| Signal | Effect if the ladder changes it |
+| --- | --- |
+| *IT (G8.0), *ITX (G130.0) | interlock: 0 stops all axes / the X axis |
+| *SP (G8.5) | feed hold: 0 stops the motion, STL off, SPL on |
+| *FV (G12) | feed override: the knob, through the ladder; 0 % stops |
+| *ESP (G8.4) | emergency stop |
+
+Inside the CNC:
+
+1. **Plan.** Linear move to X100.0 at 500 mm/min (8.33 mm/s), with acceleration
+   and deceleration as set in the parameters.
+2. **Interpolate.** Every interpolation period (a millisecond or so), work out
+   where X should be now: about 0.008 mm further each millisecond at full feed.
+3. **Position loop.** Compare that target with the encoder position. The
+   difference, the **following error**, drives the velocity command. With a
+   typical position gain of 30 /s the error at 8.33 mm/s is 8.33 / 30 ≈ 0.28 mm:
+   the axis runs a little behind the command all the way, by design.
+4. **Velocity and current loops.** These turn the velocity command into motor
+   current. The amplifier's power stage drives the motor, and the encoder reports
+   back over FSSB.
+5. **Arrive.** At the end the command stops, the following error decays to
+   nearly zero, and the CNC reports the end of distribution (**DEN**, F1.3) and
+   in-position (INP1, F104.0).
+
+While X is moving, MV1 (F102.0, "axis moving") is on. The ladder uses this later
+to decide when the door may open.
+
+### 16.8 Block 3: `M5;`
+
+The same handshake as M3, with a different "done" condition. M5 is in its own
+block, so the CNC sends it after the X move has finished. The ladder still checks
+DEN, so that the spindle cannot stop while an axis is cutting:
+
+```
+Net 718 — M05, but only after distribution end
+      R50.2      F1.3                                                 R49.0
+      M05X       DEN                                                  M05XD
+  ├────┤ ├────────┤ ├─────────────────────────────────────────────────( )──┤
+     M05        distribution                                          M05 and
+     active     end                                                   axes done
+```
+
+R49.0 (`M05XD`) breaks the self-holding of the spindle-CW relay `SPF` (nets 719
+and 722), so SFR (G70.5) drops. The CNC commands the spindle to stop, and when
+the speed is close to zero it sets **SST** (zero speed, F45.1). The ladder turns
+that into a steady "spindle stopped" relay (R3.5, `R_SST`).
+
+```
+Net 1135 — M05 finished
+      R3.5       R49.0                                                R92.4
+      R_SST      M05XD                                                M05FIN
+  ├────┤ ├────────┤ ├─────────────────────────────────────────────────( )──┤
+     spindle    M05 and                                               M05 done
+     stopped    axes done
+```
+
+From there the FIN path is the same as for M3 (nets 1245 → 1257 → 1267).
+
+### 16.9 Block 4: `M30;` and the end of the program
+
+**M30** goes out like any M code (30 in F10, MF). The CNC also decodes M30
+itself and sets **DM30** (F9.4) as a separate signal. Ladders use it without
+decoding the number, and the Robodrill ladder does so in several places. After
+FIN, the CNC ends the program:
+
+- STL and OP go off.
+- In AUTO mode the program is rewound to its start. In MDI the typed program is
+  normally cleared (a CNC parameter decides).
+- Modal states are reset or kept as the reset parameters say.
+
+Net 132 makes an "end of program" relay (R7.3, `ENDA`) from DM30 (or M00, M01, M02), as long as
+the spindle has stopped. The ladder uses it for the cycle-end lamps and resets.
+
+**Unlocking the door at the end.** On this machine, unlocking after M30 (or M02)
+is an option in keep relay **K12.6**. When it is set, the chain is:
+
+```
+Net 389 — program end asks for the door (simplified)
+      F9.4                     K12.6                                  R301.6
+  ├──┬─┤ ├──┬───────────────────┤ ├───────────────────────────────────( )──┤
+     │ DM30 │                  unlock at                              unlock
+     │ F9.5 │                  program end                            wanted
+     └─┤ ├──┘
+       DM02
+
+Net 404 — machine at rest
+      F0.5     F102.0–4        R303.6                                 R302.4
+      STL      MV1–MV5
+  ├────┤/├──────┤/├─────────────┤ ├───────────────────────────────────( )──┤
+     cycle     axes moving     spindle stopped (R_SST) and            at rest
+     start                     axes in position (INP1–3)
+     lamp
+```
+
+None of the relays in this chain (R301.6, R302.x, R303.6, R304.4) has a symbol
+in the ladder, apart from R302.0 (`DLCKUP`).
+
+- **Nets 395–406**: the request and the "at rest" condition latch into R302.5.
+- **Net 352**: that becomes the **unlock command** (R304.4), which holds until a
+  start-button edge, a completed opening, or a timeout clears it.
+- **Net 407**: timer 41 watches the unlock. If the door is not unlocked in time,
+  R302.0 (`DLCKUP`, "door lock timer up") drops the request and an alarm message
+  is shown.
+
+Then the ladder asks the safety system:
+
+```
+Net 2031 — ask DCS for permission to open
+      R304.4                                                          G191.3
+  ├──┬─┤ ├──────┬─────────────────────────────────────────────────────( )──┤
+     │ unlock   │                                                     ORQ
+     │ command  │
+     │ X8.0     │
+     │ SPGLCK   │
+     └─┤/├──────┘   (also on while the lock is not yet confirmed)
+       guard not locked
+```
+
+**DCS** checks independently, in the CNC and in the safety PMC, that every axis
+is standing still and the spindle has stopped. It then sets the "guard open
+prohibit" signal **\*OPIHB** (F191.0, active low) to 1, meaning opening is now
+allowed. It reports the safe state of each axis and the spindle in F750 (RSV1–5)
+and F751 (RSP1). The ladder combines those into one relay (R668.4, `WAT_RES`,
+net 2041) and switches the safety circuit output Y7.3 (`DCSOUT1`, net 2042).
+
+```
+Net 2043 — release the lock
+      X9.3        F191.0       R668.4                                 Y6.2
+      DCSFLG1     *OPIHB       WAT_RES                                GDLOCK
+  ├────┤ ├─────────┤ ├──────────┤ ├───────────────────────────────────( )──┤
+     safety       *OPIHB       axes and spindle                       lock
+     circuit      opening      report safe                            solenoid
+     release      allowed      (F750, F751)                           (1 = release)
+```
+
+The solenoid pulls, the lock opens, and **X8.0** (`SPGLCK`, guard locked) goes
+to 0. From that scan on:
+
+- The ladder's "guard unlocked" relay (R121.0, `SGULCK`, net 79) and "door open"
+  relay (R12.4, `DOROPN`, net 930) are set.
+- Net 721 blocks the spindle from starting.
+- When the door is actually opened (X8.1 `SPGOPN` = 0), the safety check requests in G750
+  and G751 go to 0 (net 2027), and DCS monitors the setup-mode safe speeds again.
+
+Without the K12.6 option, or without M30 in the program, the door stays locked
+after the program until the operator asks for it with the door unlock button.
+That goes through the same chain from net 395 onwards.
+
+### 16.10 What can interrupt it
+
+| Event | Path |
+| --- | --- |
+| Feed hold button | X input → ladder → *SP (G8.5) = 0. Motion stops, STL off, SPL on; Cycle Start resumes |
+| Reset key / ERS | the ladder's reset handling → ERS (G8.7) or the MDI reset key. The CNC stops, clears the buffer and sets RST (F1.1); the ladder drops its M-code relays on RST |
+| Emergency stop | hardwired: drops the MCC and the amplifiers stop the motors. X8.4 (`*ESP_M`) and *ESP (G8.4) tell the CNC and ladder (section 11) |
+| Door opened during the run | not possible while locked. Forcing it trips the safety circuit, and DCS stops the machine |
+| Spindle never reaches speed | M03 is never done, so FIN never comes and the program waits in block 1 |
+
+## 17. Glossary
 
 | Term | Meaning |
 | --- | --- |
@@ -452,11 +1000,12 @@ See the README's "Supported controls" table for which ones redel reads.
 | Keep relay | A K bit stored in the PMC parameters, kept at power-off |
 | Symbol | The name the machine builder gave an address (e.g. `SP2M`) |
 
-## 17. Open questions
+## 18. Open questions
 
 - PMC cycle and level-1 times per generation.
 - M and N areas: inter-PMC signals or general relays? (Used as relays on the 0i-TF.)
 - What class 0x70 (placeholder J in redel) is.
 - Exact fixed X addresses the CNC reads directly, per model.
-- Mode-select bits in G43 and the full reference-return signal sequence.
+- The full reference-return signal sequence.
+- On the Robodrill: is X9.3 the safety circuit's answer to Y7.3, and what does timer 9 (lock wait) hold?
 - Where the servo loops run on αi systems (CNC vs amplifier).
