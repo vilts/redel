@@ -752,7 +752,7 @@ dependencies = [
 
 [[package]]
 name = "fanuc-pmc"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "fanuc-printout",
  "redel-core",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "fanuc-printout"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "redel-core",
  "test-support",
@@ -2112,14 +2112,14 @@ dependencies = [
 
 [[package]]
 name = "redel-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "redel-viewer"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "eframe",
  "egui_extras",
@@ -2492,7 +2492,7 @@ dependencies = [
 
 [[package]]
 name = "test-support"
-version = "0.2.3"
+version = "0.2.4"
 
 [[package]]
 name = "thiserror"
