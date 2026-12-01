@@ -83,12 +83,15 @@ pub enum ParamKind {
     /// Two words: a constant, or a byte address plus a zero word when the
     /// first parameter (the format word) has 1 as its top hex digit.
     ConstantOrAddress,
+    /// As [`Self::ConstantOrAddress`], but an address when the given bit
+    /// of the format word is set (COMP, COIN, the EQB…LED comparisons).
+    ConstantOrAddressBit(u8),
 }
 
 impl ParamKind {
     fn words(self) -> usize {
         match self {
-            Self::Constant | Self::ConstantOrAddress => 2,
+            Self::Constant | Self::ConstantOrAddress | Self::ConstantOrAddressBit(_) => 2,
             _ => 1,
         }
     }
@@ -298,10 +301,15 @@ fn decode_function(
             ParamKind::Number => Param::Number(u32::from(w)),
             ParamKind::Hex => Param::Hex(w),
             ParamKind::Address => address(w)?,
-            ParamKind::Constant | ParamKind::ConstantOrAddress => {
+            ParamKind::Constant
+            | ParamKind::ConstantOrAddress
+            | ParamKind::ConstantOrAddressBit(_) => {
                 let high = word(at + 2)?;
-                let is_address =
-                    *kind == ParamKind::ConstantOrAddress && format.is_some_and(|f| f >> 12 == 1);
+                let is_address = match *kind {
+                    ParamKind::ConstantOrAddress => format.is_some_and(|f| f >> 12 == 1),
+                    ParamKind::ConstantOrAddressBit(b) => format.is_some_and(|f| f >> b & 1 == 1),
+                    _ => false,
+                };
                 if is_address {
                     if high != 0 {
                         return Err(format!(

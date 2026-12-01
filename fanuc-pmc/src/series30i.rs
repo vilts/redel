@@ -1,4 +1,5 @@
-//! Symbols of 30i-series PMC memory-card saves (seen on a 31i-A, PMC 40A2).
+//! Symbols of 30i-series PMC memory-card saves (seen on a 31i-A, PMC 40A2,
+//! and on a 0i-TF, which uses the fixed table).
 //!
 //! The image header is laid out like the RB2 one ([`Header::parse_with`]),
 //! but symbols come in one of two tables:
@@ -15,9 +16,9 @@
 //! An address is a class in its upper 16 bits and a bit number in its
 //! lower 16 bits. G, F, X, Y, R (also the system relays from R9000), A, K
 //! and D were checked against the CNC's PMC signal-status screen (X/Y in two
-//! I/O channels); P and L are
-//! inferred; the rest get
-//! [`PLACEHOLDER_AREAS`]. See `docs/31i-pmc-format.md`.
+//! I/O channels), and so were T, C, E and N on a 0i-TF; P and L are
+//! inferred; the rest get [`PLACEHOLDER_AREAS`]. See
+//! `docs/31i-pmc-format.md`.
 
 use redel_core::{Address, Area, Symbol};
 
@@ -46,11 +47,7 @@ pub struct Symbols {
 
 /// Placeholder area letters for address classes not identified yet, with
 /// the class they stand for. No FANUC area uses these letters.
-pub const PLACEHOLDER_AREAS: &[(char, &str)] = &[
-    ('H', "class 0x40 (byte operands only)"),
-    ('J', "class 0x70"),
-    ('B', "class 0x80"),
-];
+pub const PLACEHOLDER_AREAS: &[(char, &str)] = &[('J', "class 0x70")];
 
 /// Decode a 32-bit address, as stored in the symbol table and the ladder.
 /// `byte` asks for a byte address, which must then start on a bit 0.
@@ -77,14 +74,20 @@ pub fn decode_address(raw: u32, byte: bool) -> Option<Address> {
         0x0030 => ('R', 8 * 9000 + n),
         0x0038 => ('L', n),
         0x003C => ('P', n),
-        0x0040 => ('H', n),
+        // Timers, 2 bytes each: timer n at T 2(n-1).
+        0x0040 => ('T', n),
         0x0060 => ('K', n),
         0x0070 => ('J', n),
-        0x0080 => ('B', n),
+        // Counters, 4 bytes each (preset, current value).
+        0x0080 => ('C', n),
         // Data table, D0 onwards.
         0x00A0 => ('D', n),
+        // Extra relays (0i-F), E0 onwards.
+        0x00C0 => ('E', n),
         0x00D0 => io(0)?,
         0x00E0 => io(200)?,
+        // N area (0i-F), N0 onwards.
+        0x0120 => ('N', n),
         0x0140 => match n {
             0x0000..0x1800 => ('G', n),
             0x1800..0x3000 => ('F', n - 0x1800),
@@ -238,6 +241,11 @@ mod tests {
         assert_eq!(addr(0x003C_0008, true), "P1");
         assert_eq!(addr(0x00E0_0405, false), "X200.5");
         assert_eq!(addr(0x00E0_0028, true), "Y205");
+        // Timers, counters, extra relays and the N area (0i-F).
+        assert_eq!(addr(0x0040_0010, true), "T2");
+        assert_eq!(addr(0x0080_01F0, true), "C62");
+        assert_eq!(addr(0x00C0_DAC1, false), "E7000.1");
+        assert_eq!(addr(0x0120_0320, false), "N100.0");
         // Unknown class or range, and A below its base.
         assert_eq!(addr(0x0050_0000, false), "-");
         assert_eq!(addr(0x00D0_0900, false), "-");

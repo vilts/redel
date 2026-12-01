@@ -1,4 +1,5 @@
-//! 30i-series ladder code (memory-card saves; seen on a 31i-A, PMC 40A2).
+//! 30i-series ladder code (memory-card saves; seen on a 31i-A, PMC 40A2,
+//! and a 0i-TF).
 //!
 //! The ladder is a stream of little-endian u32 words.
 //!
@@ -62,11 +63,20 @@ const fn func(number: u16, name: &'static str, params: &'static [ParamKind]) -> 
     }
 }
 
-use ParamKind::{Address as Adr, Constant as Con, ConstantOrAddress as CoA, Hex, Number as Num};
+use ParamKind::{
+    Address as Adr, Constant as Con, ConstantOrAddress as CoA, ConstantOrAddressBit as CoAB, Hex,
+    Number as Num,
+};
 
-/// Functional instructions seen in the reference program. The layouts fit
-/// every occurrence (length and parameter kinds); the names follow the
-/// usual SUB numbering, which matches RB2 where both have the function.
+/// Comparison layout (EQB … LED): format, data 1, data 2. Format bit 0
+/// makes data 1 an address, bit 4 data 2.
+const COMPARE: &[ParamKind] = &[Hex, CoAB(0), CoAB(4)];
+
+/// Functional instructions seen in the reference programs (31i-A and
+/// 0i-F). The layouts fit every occurrence (length and parameter kinds);
+/// the names follow the usual SUB numbering, which matches RB2 where both
+/// have the function. The comparisons 200–217 share one layout; only EQB
+/// and GTW have been seen.
 pub const SERIES30I_FUNCTIONS: &[FunctionDef] = &[
     func(1, "END1", &[]),
     func(2, "END2", &[]),
@@ -82,9 +92,16 @@ pub const SERIES30I_FUNCTIONS: &[FunctionDef] = &[
         hidden_words: 1,
     },
     func(11, "PARI", &[Adr]),
-    func(14, "COIN", &[Adr, Adr]),
+    func(14, "DCNV", &[Adr, Adr]),
+    // Format 1 makes the reference value an address.
+    func(15, "COMP", &[Hex, CoAB(0), Adr]),
+    func(16, "COIN", &[Hex, CoAB(0), Adr]),
+    func(18, "XMOV", &[Num, Adr, Adr, Adr]),
+    func(23, "NUME", &[Con, Adr]),
     func(24, "TMRB", &[Num, Con]),
     func(25, "DECB", &[Hex, Adr, Con, Adr]),
+    // The conversion table follows inline: size × (format) bytes.
+    func(27, "CODB", &[Hex, Num, Adr, Adr]),
     func(29, "COME", &[]),
     func(30, "JMPE", &[]),
     func(32, "COMPB", &[Hex, CoA, Adr]),
@@ -93,14 +110,19 @@ pub const SERIES30I_FUNCTIONS: &[FunctionDef] = &[
     func(37, "SUBB", &[Hex, Adr, CoA, Adr]),
     func(38, "MULB", &[Hex, Adr, CoA, Adr]),
     func(39, "DIVB", &[Hex, Adr, CoA, Adr]),
+    func(40, "NUMEB", &[Hex, Con, Adr]),
     func(41, "DISPB", &[Num]),
     func(42, "EXIN", &[Adr]),
     func(43, "MOVB", &[Adr, Adr]),
     func(44, "MOVW", &[Adr, Adr]),
     func(45, "MOVN", &[Num, Adr, Adr]),
+    func(47, "MOVD", &[Adr, Adr]),
     func(51, "WINDR", &[Adr]),
     func(52, "WINDW", &[Adr]),
     func(54, "TMRC", &[Hex, Adr, Adr]),
+    func(56, "CTRB", &[Num, Con]),
+    func(57, "DIFU", &[Num]),
+    func(58, "DIFD", &[Num]),
     func(61, "OR", &[Hex, Adr, CoA, Adr]),
     func(64, "END", &[]),
     FunctionDef {
@@ -110,9 +132,38 @@ pub const SERIES30I_FUNCTIONS: &[FunctionDef] = &[
         // Word offset of the subprogram.
         hidden_words: 1,
     },
+    FunctionDef {
+        number: 66,
+        name: "CALLU",
+        params: &[Adr],
+        // Word offset of the subprogram.
+        hidden_words: 1,
+    },
     func(71, "SP", &[Adr]),
     func(72, "SPE", &[]),
+    func(77, "TMRBF", &[Num, Con]),
+    func(200, "EQB", COMPARE),
+    func(201, "EQW", COMPARE),
+    func(202, "EQD", COMPARE),
+    func(203, "NEB", COMPARE),
+    func(204, "NEW", COMPARE),
+    func(205, "NED", COMPARE),
+    func(206, "GTB", COMPARE),
+    func(207, "GTW", COMPARE),
+    func(208, "GTD", COMPARE),
+    func(209, "LTB", COMPARE),
+    func(210, "LTW", COMPARE),
+    func(211, "LTD", COMPARE),
+    func(212, "GEB", COMPARE),
+    func(213, "GEW", COMPARE),
+    func(214, "GED", COMPARE),
+    func(215, "LEB", COMPARE),
+    func(216, "LEW", COMPARE),
+    func(217, "LED", COMPARE),
 ];
+
+/// SUB number of CODB, whose conversion table follows the parameters.
+const CODB: u16 = 27;
 
 /// 30i-series tables. `map` is not used: addresses decode through
 /// [`decode_address`].
@@ -162,6 +213,7 @@ pub fn decode_instructions(
                     def.name
                 )));
             }
+            let words = words + table_words(def, image, offset)?;
             if offset + 4 * words > range.end {
                 return Err(bad(format!("SUB {number} runs past the end of the ladder")));
             }
@@ -182,6 +234,19 @@ pub fn decode_instructions(
         offset += 4 * words;
     }
     Ok(out)
+}
+
+/// Words of inline data after the stored length: the CODB conversion
+/// table, `size` entries of the format's 1, 2 or 4 bytes, where 1-byte
+/// entries take 2 bytes, padded to a whole word. They are kept as hidden
+/// words.
+fn table_words(def: &FunctionDef, image: &[u8], offset: usize) -> Result<usize, Error> {
+    if def.number != CODB {
+        return Ok(0);
+    }
+    let format = u32_at(image, offset + 4)? as usize & 0xF;
+    let size = u32_at(image, offset + 8)? as usize;
+    Ok((format.max(2) * size).div_ceil(4))
 }
 
 fn decode_basic(def: &OpcodeDef, raw: u32) -> Result<Op, String> {
@@ -245,6 +310,8 @@ fn decode_function(def: &FunctionDef, words: &[u32]) -> Result<Op, String> {
             // The format word's top hex digit 1 means an address.
             ParamKind::ConstantOrAddress if (format >> 12) & 0xF == 1 => address(i, w)?,
             ParamKind::ConstantOrAddress => Param::Constant(w as i32),
+            ParamKind::ConstantOrAddressBit(b) if format >> b & 1 == 1 => address(i, w)?,
+            ParamKind::ConstantOrAddressBit(_) => Param::Constant(w as i32),
         });
     }
     let hidden = words[def.params.len()..].to_vec();
@@ -330,6 +397,57 @@ mod tests {
                 "13 SUB44 MOVW R30 G40",
                 "16 SUB30 JMPE",
                 "17 SUB71 SP P3",
+            ]
+        );
+    }
+
+    #[test]
+    fn functional_instructions_0i_f() {
+        assert_eq!(
+            listing(&[
+                0x8003_000E, // DCNV R10 → R12
+                0x0020_0050,
+                0x0020_0060,
+                0x8004_000F, // COMP: format 0, constant reference
+                0x0000_0000,
+                0x0000_0008,
+                0x00A0_0320,
+                0x8004_0010, // COIN: format 1, address reference
+                0x0000_0001,
+                0x00A0_0328,
+                0x0020_12E8,
+                0x8005_001B, // CODB, 3 one-byte entries stored as 2 bytes
+                0x0000_0001,
+                0x0000_0003,
+                0x0020_0690,
+                0x0140_00F0,
+                0x003C_0032, // table: 50, 60
+                0x0000_0046, // table: 70, padding
+                0xC081_00C8, // EQB E910 with a constant
+                0x0000_0001,
+                0x00C0_1C70,
+                0x0000_0004,
+                0xC088_00CF, // GTW, both addresses (F through its copy)
+                0x0000_0011,
+                0x0140_30B0,
+                0x0020_0A50,
+                0x8003_0042, // CALLU P2
+                0x003C_0010,
+                0x0000_0B20,
+                0x8002_0039, // DIFU 16
+                0x0000_0010,
+                0x3820_0008, // WRT R1.0
+            ]),
+            [
+                "1 SUB14 DCNV R10 R12",
+                "4 SUB15 COMP 0000 0000000008 D100",
+                "8 SUB16 COIN 0001 D101 R605",
+                "12 SUB27 CODB 0001 0003 R210 G30",
+                "17 SUB200 EQB 0001 E910 0000000004",
+                "21 SUB207 GTW 0011 F22 R330",
+                "25 SUB66 CALLU P2",
+                "27 SUB57 DIFU 0016",
+                "29 WRT R1.0",
             ]
         );
     }

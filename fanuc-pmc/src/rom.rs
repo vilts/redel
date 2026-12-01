@@ -90,10 +90,13 @@ fn load_series30i(raw: &[u8], image: Image) -> Result<Rom, Error> {
             value: name,
         });
     }
-    info.push(InfoField {
-        label: "PMC control software".into(),
-        value: format_software(&header.software),
-    });
+    // Unset (NUL bytes) on the 0i-F.
+    if !header.software.trim_matches(['\0', ' ']).is_empty() {
+        info.push(InfoField {
+            label: "PMC control software".into(),
+            value: format_software(&header.software),
+        });
+    }
 
     let symbols = series30i::decode(data, &header)?;
     let mut program = ladder30i::decode(data, &header)?;

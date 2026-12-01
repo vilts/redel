@@ -4,7 +4,7 @@ A viewer for PLC ladder programs stored in ROM images: an open-source replacemen
 
 It runs in the browser (Rust compiled to WebAssembly) or as a desktop program. The ROM file you open is read on your own computer and never uploaded.
 
-**Supports FANUC PMC-RB2 ROMs** (Series 16 controls) and **30i-series PMC memory-card saves** (seen on a 31i-A). More PMC types, and other PLC brands, can be added later as separate format modules.
+**Supports FANUC PMC-RB2 ROMs** (Series 16 controls) and **30i-series PMC memory-card saves** (seen on a 31i-A and a 0i-TF). More PMC types, and other PLC brands, can be added later as separate format modules.
 
 ## Features
 

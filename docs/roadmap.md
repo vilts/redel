@@ -14,13 +14,14 @@ CNC's PMC maintenance screens, which are read-only:
   other than 48 or 8) needs its unit read off the screen.
 - **Data table and high keep relays.** K0–K27 match the keep-relay screen;
   still compare one K byte from K900 and a few D values.
-- **Placeholder areas.** H, J and B (classes 0x40, 0x70, 0x80) have no
-  symbols to search for; they appear only as ladder operands. Classes 0x30
-  (system relays from R9000) and 0xA0 (data table D) are checked.
+- **Placeholder area.** J (class 0x70) appears only as a ladder operand
+  (NUMEB writes 4-byte values to it). All other classes are checked, T, C,
+  E and N on the 0i-TF.
 - **Subprograms and labels.** Compare P and L numbers with the control's
   subprogram list.
 - **Function names.** Compare a few functional instructions (DECB, COMPB,
-  XMOVB, TMRC, COIN) with the control's ladder display, if it can be viewed.
+  XMOVB, TMRC, DCNV; on the 0i-TF COMP, COIN, XMOV, CTRB, TMRBF) with the
+  control's ladder display. CODB, EQB, GTW, NUMEB and WINDR are checked.
 - **Unread parameter blocks.** What the T9000, C5000 and N69xxxx blocks of
   the parameter backup hold.
 
@@ -37,9 +38,9 @@ CNC's PMC maintenance screens, which are read-only:
 
 ## Bigger
 
-- **Other PMC types.** The 30i series is in (0.2.0); others, such as RB3/RB4,
-  0i or the newer 30i-B, each need a ladder backup to work out the format
-  from.
+- **Other PMC types.** The 30i series is in (0.2.0), and 0i-F saves load
+  with it; others, such as RB3/RB4 or the newer 30i-B, each need a ladder
+  backup to work out the format from.
 - **Live monitoring.** Contacts and coils shown on or off in real time while
   connected to a running control over its network interface (FOCAS). Works
   on networked controls, not really on the Series 16. A separate project.

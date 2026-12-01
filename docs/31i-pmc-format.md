@@ -1,4 +1,4 @@
-# FANUC 31i-A PMC memory-card format — findings from a Robodrill α-T21iE
+# FANUC 30i-series PMC memory-card format — findings from a Robodrill α-T21iE (31i-A) and a 0i-TF
 
 Reverse-engineering notes for the second PMC family, started 30 Nov 2026. The goal
 is to let redel view these ladders; this is a **separate format module** from
@@ -46,9 +46,11 @@ program number and edition.
 | Symbol address encoding (second I/O channel X200/Y200) | Solved, checked on the control's screen | High |
 | Symbol address encoding (system relays R9000+, class 0x30) | Solved, checked on the control's screen | High |
 | Symbol address encoding (data table D, class 0xA0) | Solved, checked on the control's screen | High |
-| Other address classes (0x40, 0x70, 0x80) | Open; shown with placeholder letters | Low |
+| Timers T (0x40), counters C (0x80), E (0xC0), N (0x120) | Solved, checked on a 0i-TF's screen | High |
+| Other address class (0x70) | Open; shown with placeholder letter J | Low |
 | Ladder code | Solved: all 33 893 words decode; 3 633 nets all replay as rungs | High |
-| Functional instruction names | 30 functions; layouts fit every use, names by SUB number | Medium |
+| Functional instruction names | 44 functions (31i-A and 0i-TF); CODB, EQB, GTW, NUMEB and WINDR checked on a 0i-TF's ladder screen, the rest by SUB number | Medium–High |
+| 0i-TF saves | Same format; differences below | High |
 | PMC parameter tape file | Solved: plain `N6xxxxx Pnnn`; area map below | High |
 
 Offsets are **file offsets** unless they say *image*: the image starts at file
@@ -201,11 +203,18 @@ The other classes, checked against the control's PMC SIGNAL STATUS screen
 | `0x0038` | 8 | L (inferred) | `lo` (byte) | label-like names; record type 0xFE |
 | `0x00e0` | 174 | Y200 then X200 | as `0x00d0`, from byte 200 | second I/O channel; two bytes each of X200 and Y200 on screen |
 | `0x00a0` | 53 | D (data table) | `lo` | three symbols checked on screen; the bytes shown there match the parameter backup |
-| `0x0030` | 1 | R9000 on (system relays) | `lo + 9000*8` | the one symbol shows at R9015.1 on screen |
-| `0x0040`, `0x0070`, `0x0080` | 0 | placeholders H, J, B | `lo` | only in the ladder |
+| `0x0030` | 1 | R9000 on (system relays) | `lo + 9000*8` | the one symbol shows at R9015.1 on screen; on the 0i-TF the standard R9000.0/.1/.5 flags and R9091.0/.1/.6 clock bits carry their usual names |
+| `0x0040` | 0 | T (timer presets) | `lo` (byte) | 0i-TF: T0 and T84 on screen; timer n at T 2(n−1) |
+| `0x0080` | 0 | C (counters) | `lo` (byte) | 0i-TF: C8 and C60 on screen; counter n at C 4(n−1) |
+| `0x00c0` | 0 | E (extra relays) | `lo` | 0i-TF only: E1001 and E7000 on screen |
+| `0x0120` | 0 | N | `lo` | 0i-TF only: N0 and N100 on screen |
+| `0x0070` | 0 | placeholder J | `lo` | only in the ladder; NUMEB writes 4-byte values to it |
 
-The placeholder letters (B H J) are used by no FANUC area; redel lists
-them on the Info tab so they are never taken for real addresses.
+Counts are the 31i-A main PMC's. The placeholder letter J is used by no
+FANUC area; redel lists it on the Info tab so it is never taken for a real
+address. T, C, E and N were checked on the 0i-TF's PMC signal-status screen
+(1 Dec 2026); the same classes apply to the 31i-A ladder, where T and C
+appeared only as operands.
 
 So output-side areas come first and input-side areas follow (G before F, Y before
 X). Also checked: one bit each in X18 and Y20.
@@ -276,13 +285,41 @@ parameter an address.
 | 9 | COM | – | 45 | MOVN | bytes, adr, adr |
 | 10 | JMP | number, +distance | 51 | WINDR | adr |
 | 11 | PARI | adr | 52 | WINDW | adr |
-| 14 | COIN | adr, adr | 54 | TMRC | fmt, adr, adr |
+| 14 | DCNV | adr, adr | 54 | TMRC | fmt, adr, adr |
 | 24 | TMRB | timer, preset | 61 | OR | fmt, adr, const/adr, adr |
 | 25 | DECB | fmt, adr, const, adr | 64 | END | – |
 | 29 | COME | – | 65 | CALL | P, +offset |
 | 30 | JMPE | – | 71 | SP | P |
 | 32 | COMPB | fmt, const/adr, adr | 72 | SPE | – |
 | 35 | XMOVB | fmt, adr ×4 | | | |
+
+SUB 14 was first named COIN; its two address parameters fit DCNV, and the
+0i-TF has COIN as SUB 16 with the usual format word.
+
+Seen only on the 0i-TF:
+
+| SUB | Name | Parameters | SUB | Name | Parameters |
+| --- | --- | --- | --- | --- | --- |
+| 15 | COMP | fmt, const/adr, adr | 56 | CTRB | counter, preset |
+| 16 | COIN | fmt, const/adr, adr | 57 | DIFU | number |
+| 18 | XMOV | size, adr, adr, adr | 58 | DIFD | number |
+| 23 | NUME | const, adr | 66 | CALLU | P, +offset |
+| 27 | CODB | fmt, size, adr, adr, table | 77 | TMRBF | timer, preset |
+| 40 | NUMEB | fmt, const, adr | 200 | EQB | fmt, data 1, data 2 |
+| 47 | MOVD | adr, adr | 207 | GTW | fmt, data 1, data 2 |
+
+- **COMP / COIN**: format word 1 makes the reference value an address
+  (format bit 0, not the top hex digit as for COMPB).
+- **CODB**: the conversion table follows the four parameters inline, not
+  counted in the stored length: `size` entries, 2 bytes each for formats 1
+  and 2 (a 1-byte table still takes 2 bytes per entry), 4 bytes for format
+  4, padded to a whole word.
+- **Comparisons (200–217)**: fixed length (bit 30 set). Format bit 0 makes
+  data 1 an address, bit 4 data 2. EQB (bits 16–23 = 0x81) and GTW (0x88)
+  are seen; redel also accepts the rest of the family (EQ/NE/GT/LT/GE/LE ×
+  B/W/D) with the same layout, unverified.
+- **NUME, NUMEB, MOVD** are fixed length too (bits 16–23 = 0xE2, 0xE1,
+  0x34; MOVD fits the MOVB 0x31 / MOVW 0x32 pattern).
 
 Layouts fit every occurrence; names follow the SUB numbering (the same as RB2
 where both have the function). Example sanity checks: DECB decodes F10 (M
@@ -333,9 +370,35 @@ setting 0. The presets it shows are the backup's values times those steps.
 A non-zero precision setting selects another unit; redel does not know those
 units yet and shows such a timer's raw value.
 
+## 0i-TF saves (Victor Vturn NP-20, Dec 2026)
+
+A 0i-TF memory-card backup (`PMC1.001`, `PMC1_PRM.001`, `IOCONF.000`; private,
+in `testdata/private/victor-0i-f/`) uses the same format. Title block:
+"0i-TF,32i-B PMC". Differences from the 31i-A main PMC:
+
+- **Symbols** are in the fixed 24-byte table (like the 31i-A safety PMC),
+  with the byte symbols counted at image +0x3C after the bit symbols at
+  +0x34: 2 220 bit and 270 byte entries. The record table at +0xE4 is unset.
+- **PMC software** field (+0x78) is NUL bytes; redel leaves it off the Info tab.
+- **Directory block** word at file 0x18a is 2 (3 on the 31i-A).
+- **Address classes** 0xC0 (E) and 0x120 (N) appear, and class
+  0x40/0x80 byte symbols name timers and counters (table above).
+- **Ladder**: 1 955 nets, all replay; 14 functions not seen on the 31i-A.
+- **Parameter file** headed `(PMC=0I-F,MSID=1)`, same blocks: 250 timers,
+  200 counters, 200 K bytes, 6 data-table groups over 140 D bytes. The C5000
+  block holds non-zero values here (likely CTRB counters, SUB 56).
+- `IOCONF.000` (I/O Link configuration, `IOCF` block) is not decoded.
+
+Checked on the control (1 Dec 2026): signal-status names at T0, T84, C8, C60,
+E1001.0, E7000.0/.1, N0.0, N100.0; timer screen presets and ACC for timers
+1–28 match the backup with the 48/8 ms units; the ladder screen shows CODB
+(nets 730, 731, 740, 742), GTW and NUMEB (1665), WINDR and EQB (1929–1932)
+with the parameters and coils redel decodes. The control numbers nets through
+the whole program (P7 spans 693–744), as redel does.
+
 ## Next steps
 
-1. Identify classes 0x40, 0x70 and 0x80 (no symbols; only in the ladder).
+1. Identify class 0x70 (no symbols; only in the ladder).
 2. Confirm P and L numbering (byte = bit number / 8) against the control's
    subprogram list.
 3. The units of non-zero timer precision settings, and what the C5000 and

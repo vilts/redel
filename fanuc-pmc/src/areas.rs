@@ -16,6 +16,7 @@ pub fn describe(a: Address) -> Option<&'static str> {
         'G' => "signal to the CNC",
         'R' if a.byte >= SYSTEM_RELAYS => "system relay, set by the PMC",
         'R' => "internal relay",
+        'E' => "extra relay",
         'A' => "alarm message request",
         'K' => "keep relay, set in the PMC parameters",
         'D' => "data table, set in the PMC parameters",
@@ -24,7 +25,7 @@ pub fn describe(a: Address) -> Option<&'static str> {
         'P' => "subprogram",
         'L' => "label",
         // 30i-series classes not identified yet (series30i::PLACEHOLDER_AREAS).
-        'B' | 'H' | 'J' => "area not identified yet (placeholder letter)",
+        'J' => "area not identified yet (placeholder letter)",
         _ => return None,
     })
 }
@@ -69,7 +70,7 @@ mod tests {
         assert_eq!(describe(a("X1008.4")), Some("input from the machine"));
         assert_eq!(describe(a("R9000.0")), Some("system relay, set by the PMC"));
         assert_eq!(describe(a("S1.0")), None);
-        assert!(describe(a("H1.0")).is_some_and(|d| d.contains("placeholder")));
+        assert!(describe(a("J1.0")).is_some_and(|d| d.contains("placeholder")));
         assert!(set_outside_ladder(a("F1.0")) && set_outside_ladder(a("R9000.1")));
         assert!(!set_outside_ladder(a("R70.0")));
         assert_eq!(io(a("X1008.4")), Some(Io::Input));
