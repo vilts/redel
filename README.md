@@ -83,7 +83,7 @@ cd viewer && trunk serve --release         # http://127.0.0.1:8080
 | `fanuc-printout` | Parser for FAPT LADDER-style text printouts, used to check the decoder |
 | `viewer` | The desktop and web user interface |
 
-The RB2 ROM format is described in [docs/rb2-rom-format.md](docs/rb2-rom-format.md) and the 30i-series memory-card format in [docs/31i-pmc-format.md](docs/31i-pmc-format.md), with each fact marked as verified or inferred. Ideas not built yet are in [docs/roadmap.md](docs/roadmap.md).
+The RB2 ROM format is described in [docs/rb2-rom-format.md](docs/rb2-rom-format.md) and the 30i-series memory-card format in [docs/31i-pmc-format.md](docs/31i-pmc-format.md), with each fact marked as verified or inferred. Ideas not built yet are in [docs/roadmap.md](docs/roadmap.md). New to FANUC controls? [docs/fanuc-101.md](docs/fanuc-101.md) is a general overview (work in progress): the main components, the PMC and its address areas (X, Y, G, F …), I/O, and how the CNC drives the servos.
 
 ## Test data
 
