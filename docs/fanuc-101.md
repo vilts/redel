@@ -29,8 +29,9 @@ Markers used below:
 14. [Backups and files](#14-backups-and-files)
 15. [Generations at a glance](#15-generations-at-a-glance)
 16. [From start to end: one MDI program, traced](#16-from-start-to-end-one-mdi-program-traced)
-17. [Glossary](#17-glossary)
-18. [Open questions](#18-open-questions)
+17. [Tool change (M6), traced](#17-tool-change-m6-traced)
+18. [Glossary](#18-glossary)
+19. [Open questions](#19-open-questions)
 
 ---
 
@@ -979,7 +980,244 @@ That goes through the same chain from net 395 onwards.
 | Door opened during the run | not possible while locked. Forcing it trips the safety circuit, and DCS stops the machine |
 | Spindle never reaches speed | M03 is never done, so FIN never comes and the program waits in block 1 |
 
-## 17. Glossary
+## 17. Tool change (M6), traced
+
+The same Robodrill 31i-A ladder (backup from a real machine), this time for a
+tool change typed in MDI:
+
+```
+T5 M6;
+```
+
+Starting point as in 16.1: MDI mode, door closed and locked, no alarm. The
+spindle may still be running from an earlier `M3`; the tool change stops it.
+
+### 17.1 Who does what
+
+On many machining centres the ladder runs the whole tool change: it indexes the
+magazine, moves the arm, unclamps and clamps the tool, and answers FIN at the
+end. **The Robodrill is different.** Its CNC has the tool-change cycle built in.
+The CNC:
+
+- moves Z;
+- positions the spindle;
+- runs the turret;
+- reports what it is doing to the ladder.
+
+The ladder supervises: it holds spindle signals, blows air on the taper, counts
+tool changes and watches the clamp switch.
+
+Signs of this in the ladder:
+
+- M06 is decoded like every other M code (R130.3, `M06-1`), but **no net reads
+  that bit**.
+- There are **no outputs** for a magazine motor, an arm or a tool unclamp valve.
+  The Y area only has the air blow, coolant, lamps, the door and the safety
+  outputs.
+- Instead the CNC reports the cycle in **F89**:
+
+| Signal | Symbol | Meaning |
+| --- | --- | --- |
+| F89.0 | `EXM06` | ATC cycle running |
+| F89.4–F89.7 | `CYCLE4` … `CYCLE1` | step number of the ATC cycle, as a 4-bit code |
+| F89.1 | `SPRDY` | spindle position control initialised |
+| F89.2 | `SPMTN` | spindle moving (in position control) |
+| F89.3 | `SPSLP` | spindle excess position error |
+
+The tool is unclamped and clamped mechanically. The spindle head rises into the
+turret and the drawbar is released by that motion, so no valve is needed. That
+is how the Robodrill is built; the ladder only confirms that nothing else is
+switched.
+
+```mermaid
+sequenceDiagram
+    participant L as Ladder (PMC)
+    participant C as CNC
+    participant Sp as Spindle
+    participant Z as Z axis and turret
+    participant IO as I/O (X, Y)
+
+    C->>L: T code 5, TF (F7.3)
+    L->>C: FIN, when tool control allows
+    C->>L: EXM06 (F89.0) on, step number in F89.4-7
+    L->>C: *SSTP (G29.6) 0, TLMHA (G70.1) on, SFR kept on
+    C->>Sp: speed command off
+    Sp->>C: zero speed
+    L->>C: SPSTP (G28.6) and SPST (G65.1) on
+    C->>Sp: position loop, spindle turned to the tool-change angle
+    C->>Z: Z up into the turret, tool released by the motion
+    IO->>L: TCZSW X6.3 changes, ladder sets TCZ and ATCZ
+    C->>Z: turret indexes to tool 5
+    L->>IO: S-BLOW (Y26.6) on during the air-blow steps
+    C->>Z: Z down, new tool clamped
+    IO->>L: TOOLCP (X10.4) tool clamped
+    C->>L: EXM06 off
+    L->>L: tool-change counter +1, clamp watch active again
+```
+
+### 17.2 The T code
+
+The CNC sends **T5** like an M code: the number in F26–F29 and the strobe **TF**
+(F7.3). On this machine the ladder doesn't pick the tool; the CNC's own ATC
+cycle does, from the T number. The ladder only answers the strobe:
+
+```
+Net 1260 — T function finished (high-speed interface)
+      F7.3       R1018.6                                              G5.3
+      TF         TLCONT                                               TFIN
+  ├────┤ ├────────┤ ├─────────────────────────────────────────────────( )──┤
+     T strobe   tool control                                          T finished
+                function
+```
+
+Net 1267 (FIN, normal interface) has the same `TF AND TLCONT` branch. R1018.6
+(`TLCONT`) is **not written anywhere in the ladder**. The R1000+ area on this
+machine is shared with a C-executor application; R1012.7's comment says "for
+C-executor". So the tool-control program that runs beside the ladder most likely
+sets it, for example after checking tool life or that tool 5 exists.
+
+### 17.3 The cycle starts: the ladder follows EXM06
+
+The first ladder net to see the cycle is in **level 1**, so the copy is fresh
+every PMC cycle:
+
+```
+Net 80 (level 1)
+      F89.0                                                           R1.7
+      EXM06                                                           R_EXM6
+  ├────┤ ├────────────────────────────────────────────────────────────( )──┤
+     ATC cycle                                                        ATC running
+     running                                                          (copy)
+```
+
+Level 1 also uses EXM06 in nets 65–70, for checks tied to option keep relays
+(K2.7, K15.0, K17.3, K22.0). One of them can hold the Z axis through *ITZ
+(G130.2, net 66).
+
+In level 2:
+
+```
+Net 113 — Z is in the tool-change zone
+      X6.3       R1.2                                                 R205.0
+      TCZSW      DMYTCZ                                               TCZ
+  ├────┤/├────────┤/├─────────────────────────────────────────────────( )──┤
+     zone       ignore switch                                         tool change
+     switch     after change                                          zone
+
+Net 825 — tool change in progress (self-holding)
+      R205.0                   R1.7                                   R10.0
+      TCZ                      R_EXM6                                 TCING
+  ├──┬─┤/├──┬───────────────────┤ ├───────────────────────────────────( )──┤
+     │ not  │                  ATC running                            ATC cycle
+     │ in   │                                                         signal
+     │ zone │
+     │R10.0 │
+     │TCING │
+     └─┤ ├──┘
+
+Net 831 — spindle head in the ATC zone
+      R10.0                    R205.0                                 R7.2
+      TCING                    TCZ                                    ATCZ
+  ├──┬─┤ ├──┬───────────────────┤ ├───────────────────────────────────( )──┤
+     │R7.2  │                  in zone                                auto tool
+     │ATCZ  │                                                         change zone
+     └─┤ ├──┘
+```
+
+`TCING` starts while Z is still below the zone and holds until EXM06 ends.
+`ATCZ` is on while the head is up in the turret. Other nets use `ATCZ`:
+
+- the spindle start nets (719, 723) block a spindle start while it is on;
+- M03 can't finish (net 1133) while it is on.
+
+### 17.4 The spindle: stop, hold, position
+
+The spindle has to stop at an exact angle so that its drive keys line up with the
+tool holder in the turret. The ladder's part:
+
+```
+Net 828 — spindle speed command off during the ATC
+      R1.7        F89.1                                               G29.6
+      R_EXM6      SPRDY                                               *SSTP
+  ├────┤/├─────────┤/├────────────────────────────────────────────────( )──┤
+     ATC         position                                             spindle stop
+     running     control ready                                        (0 = stop)
+
+Net 826 — spindle torque limit
+      R1.7                                                            G70.1
+      R_EXM6                                                          TLMHA
+  ├────┤ ├────────────────────────────────────────────────────────────( )──┤
+                                                                      torque limit
+                                                                      high
+
+Net 829 / 830 — at zero speed, hand over to position control
+      R4.6        R10.0                                               G28.6
+      SSTT        TCING                                               SPSTP
+  ├──┬─┤ ├──┬──────┤ ├────────────────────────────────────────────────( )──┤
+     │ zero │     ATC cycle                                           spindle stop
+     │ speed│                                                         complete
+     │ G28.6│                                                         (same for
+     └─┤ ├──┘                                                         G65.1 SPST,
+                                                                      position loop
+                                                                      start)
+```
+
+**Net 728** (16.6) keeps **SFR** on while `TCING` is on, even with no M3. The
+spindle amplifier has to stay enabled to hold the spindle in its position loop.
+**Net 832** switches the spindle gain set (CTH2A, G70.2) in certain steps of the
+cycle, decoded from F89.4–F89.7.
+
+### 17.5 Air blow, counting, clamp watch
+
+```
+Net 833 — air blow steps
+      F89.4–7 = certain       R1.7                                    R181.5
+      step numbers            R_EXM6                                  R_AIRB
+  ├────┤ ├─── (4 step codes ORed) ───┤ ├──────────────────────────────( )──┤
+
+Net 1770 — spindle air blow valve
+      R181.5                                                          Y26.6
+      R_AIRB                                                          S-BLOW
+  ├────┤ ├──── (other blow requests ORed in) ─────────────────────────( )──┤
+```
+
+The air blows through the spindle while the taper is empty, so chips don't end
+up between the taper and the new holder.
+
+- **Nets 834–837**: at the falling edge of `R_EXM6` (cycle finished) the ladder
+  adds 1 to **D2000** (ADDB) and steps counter **C1** (CTR 1): a tool-change
+  counter, for maintenance.
+- **Nets 846–847**: the tool clamp switch **X10.4** (`TOOLCP`). If it shows no
+  clamped tool for longer than timer 35, outside a tool change (`R_EXM6` and
+  `ATCZ` both off), the ladder sets **R7.0** (`TCLPAL`, tool clamp alarm). That
+  relay holds until reset, and it blocks rigid tapping (net 740) among other
+  things.
+
+### 17.6 The end of the cycle
+
+The new tool is clamped and Z is back below the zone. Then:
+
+1. The CNC drops **EXM06**.
+2. `R_EXM6` and `TCING` drop. `ATCZ` drops once `TCZ` goes off.
+3. The ladder releases the spindle signals: *SSTP back to 1, TLMHA off, SPSTP and
+   SPST off.
+4. The spindle returns to speed control.
+5. The tool-change counter steps, and the clamp watch is active again.
+6. The CNC goes on to the next block. There is no M-code FIN to wait for,
+   because M6 never reached the ladder as a job to do.
+
+**Manual tool change.** The panel's ATC button (**X24.7**, `ATC_S` → R190.2,
+`R_ATCS`) starts the same cycle by hand. It has its own lock-then-start variant,
+`DLCKS3` (16.4), so it too locks the door first.
+
+**If it goes wrong.** The ladder has messages for a missing tool, a tool-change
+zone switch fault and tool clamp errors. An ATC error code can also come back
+from the CNC's cycle (R1026, R1029, R1049.7 in the C-executor area). The ladder
+can't fix a stuck turret: recovery is through the CNC's ATC recovery mode
+(`ADJATC`, R117.4, "ATC adjust mode"), which disables much of this logic while
+it is on.
+
+## 18. Glossary
 
 | Term | Meaning |
 | --- | --- |
@@ -1000,12 +1238,13 @@ That goes through the same chain from net 395 onwards.
 | Keep relay | A K bit stored in the PMC parameters, kept at power-off |
 | Symbol | The name the machine builder gave an address (e.g. `SP2M`) |
 
-## 18. Open questions
+## 19. Open questions
 
 - PMC cycle and level-1 times per generation.
 - M and N areas: inter-PMC signals or general relays? (Used as relays on the 0i-TF.)
 - What class 0x70 (placeholder J in redel) is.
 - Exact fixed X addresses the CNC reads directly, per model.
 - The full reference-return signal sequence.
+- On the Robodrill: what sets TLCONT (R1018.6), and which step numbers in F89.4–7 mean what in the ATC cycle?
 - On the Robodrill: is X9.3 the safety circuit's answer to Y7.3, and what does timer 9 (lock wait) hold?
 - Where the servo loops run on αi systems (CNC vs amplifier).

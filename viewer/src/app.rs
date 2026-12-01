@@ -770,6 +770,10 @@ fn about(ui: &mut egui::Ui) {
     ui.strong(format!("redel {}", env!("CARGO_PKG_VERSION")));
     ui.label(env!("CARGO_PKG_DESCRIPTION"));
     ui.hyperlink(env!("CARGO_PKG_REPOSITORY"));
+    ui.hyperlink_to(
+        "FANUC 101: how the control works",
+        concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/docs/fanuc-101.md"),
+    );
     ui.separator();
     egui::Grid::new("about").num_columns(2).show(ui, |ui| {
         let target = if cfg!(target_arch = "wasm32") {
