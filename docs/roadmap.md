@@ -14,10 +14,9 @@ CNC's PMC maintenance screens, which are read-only:
   other than 48 or 8) needs its unit read off the screen.
 - **Data table and high keep relays.** K0–K27 match the keep-relay screen;
   still compare one K byte from K900 and a few D values.
-- **Placeholder areas.** Search a symbol of class 0xA0 (shown as U) on the
-  signal-status screen and note which address the control shows. H, J and B
-  have no symbols to search for. (Class 0x30 is the system relays from
-  R9000, checked.)
+- **Placeholder areas.** H, J and B (classes 0x40, 0x70, 0x80) have no
+  symbols to search for; they appear only as ladder operands. Classes 0x30
+  (system relays from R9000) and 0xA0 (data table D) are checked.
 - **Subprograms and labels.** Compare P and L numbers with the control's
   subprogram list.
 - **Function names.** Compare a few functional instructions (DECB, COMPB,

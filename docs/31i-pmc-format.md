@@ -45,7 +45,8 @@ program number and edition.
 | Symbol address encoding (P, L) | Inferred from use (SP/CALL operands, label records) | Medium |
 | Symbol address encoding (second I/O channel X200/Y200) | Solved, checked on the control's screen | High |
 | Symbol address encoding (system relays R9000+, class 0x30) | Solved, checked on the control's screen | High |
-| Other address classes (0x40, 0x70, 0x80, 0xA0) | Open; shown with placeholder letters | Low |
+| Symbol address encoding (data table D, class 0xA0) | Solved, checked on the control's screen | High |
+| Other address classes (0x40, 0x70, 0x80) | Open; shown with placeholder letters | Low |
 | Ladder code | Solved: all 33 893 words decode; 3 633 nets all replay as rungs | High |
 | Functional instruction names | 30 functions; layouts fit every use, names by SUB number | Medium |
 | PMC parameter tape file | Solved: plain `N6xxxxx Pnnn`; area map below | High |
@@ -199,11 +200,11 @@ The other classes, checked against the control's PMC SIGNAL STATUS screen
 | `0x003c` | 14 | P (inferred) | `lo` (byte) | operand of every SP and CALL; record type 0xFF |
 | `0x0038` | 8 | L (inferred) | `lo` (byte) | label-like names; record type 0xFE |
 | `0x00e0` | 174 | Y200 then X200 | as `0x00d0`, from byte 200 | second I/O channel; two bytes each of X200 and Y200 on screen |
-| `0x00a0` | 53 | placeholder U | `lo` | settings-like bits; data-table style in SUB operands |
+| `0x00a0` | 53 | D (data table) | `lo` | three symbols checked on screen; the bytes shown there match the parameter backup |
 | `0x0030` | 1 | R9000 on (system relays) | `lo + 9000*8` | the one symbol shows at R9015.1 on screen |
 | `0x0040`, `0x0070`, `0x0080` | 0 | placeholders H, J, B | `lo` | only in the ladder |
 
-The placeholder letters (B H J U) are used by no FANUC area; redel lists
+The placeholder letters (B H J) are used by no FANUC area; redel lists
 them on the Info tab so they are never taken for real addresses.
 
 So output-side areas come first and input-side areas follow (G before F, Y before
@@ -334,8 +335,7 @@ units yet and shows such a timer's raw value.
 
 ## Next steps
 
-1. Identify class 0xA0 on the CNC's signal-status screen by searching one of
-   its symbols (D or E are candidates).
+1. Identify classes 0x40, 0x70 and 0x80 (no symbols; only in the ladder).
 2. Confirm P and L numbering (byte = bit number / 8) against the control's
    subprogram list.
 3. The units of non-zero timer precision settings, and what the C5000 and

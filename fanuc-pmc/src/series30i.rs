@@ -13,8 +13,8 @@
 //!   the comment in the byte-reversed comment block.
 //!
 //! An address is a class in its upper 16 bits and a bit number in its
-//! lower 16 bits. G, F, X, Y, R (also the system relays from R9000), A and
-//! K were checked against the CNC's PMC signal-status screen (X/Y in two
+//! lower 16 bits. G, F, X, Y, R (also the system relays from R9000), A, K
+//! and D were checked against the CNC's PMC signal-status screen (X/Y in two
 //! I/O channels); P and L are
 //! inferred; the rest get
 //! [`PLACEHOLDER_AREAS`]. See `docs/31i-pmc-format.md`.
@@ -50,7 +50,6 @@ pub const PLACEHOLDER_AREAS: &[(char, &str)] = &[
     ('H', "class 0x40 (byte operands only)"),
     ('J', "class 0x70"),
     ('B', "class 0x80"),
-    ('U', "class 0xA0 (internal area, E or D?)"),
 ];
 
 /// Decode a 32-bit address, as stored in the symbol table and the ladder.
@@ -82,7 +81,8 @@ pub fn decode_address(raw: u32, byte: bool) -> Option<Address> {
         0x0060 => ('K', n),
         0x0070 => ('J', n),
         0x0080 => ('B', n),
-        0x00A0 => ('U', n),
+        // Data table, D0 onwards.
+        0x00A0 => ('D', n),
         0x00D0 => io(0)?,
         0x00E0 => io(200)?,
         0x0140 => match n {
