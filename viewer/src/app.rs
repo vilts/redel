@@ -796,17 +796,107 @@ fn about(ui: &mut egui::Ui) {
     ui.weak(format!("Licence {}", env!("CARGO_PKG_LICENSE")));
 }
 
+/// Supported controls: family, what it runs on, and which files to open.
+const SUPPORTED: &[(&str, &str, &str)] = &[
+    (
+        "FANUC PMC-RB2",
+        "Series 16 / 18 controls",
+        "ROM writer card-record file, S-record punch-out or raw ROM image",
+    ),
+    (
+        "FANUC 30i-series PMC",
+        "31i-A, 0i-F (0i-TF)",
+        "memory-card save of the ladder: PMC1.000, PMC1_LAD.000, PMC1.001, PMCS.000 …",
+    ),
+    (
+        "PMC parameters",
+        "either family",
+        "parameter backup in tape format: N60000 P… (RB2) or N600000 P… (30i series)",
+    ),
+];
+
+/// Short how-to: (step, explanation).
+const HOW_TO: &[(&str, &str)] = &[
+    (
+        "Open the ladder",
+        "Click Open… or drop the ROM or PMC1 file onto this window.",
+    ),
+    (
+        "Add the parameters",
+        "Open or drop the parameter backup (e.g. PMC1_PRM.000) to see timer \
+         presets, counters, keep relays and the data table.",
+    ),
+    (
+        "Read the ladder",
+        "Hover a contact or coil for its symbol and uses. Double-click it to \
+         jump to the coil that sets it; right-click for every place it is \
+         used. Ctrl+F finds an address or symbol; Alt+Left goes back.",
+    ),
+    (
+        "Look around",
+        "Symbols, Alarms, I/O and Parameters list what the program holds; \
+         Checks finds suspicious bits; Compare shows what changed against a \
+         second ladder file. Export writes PDF, CSV or text.",
+    ),
+];
+
 fn welcome(ui: &mut egui::Ui) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(ui.available_height() / 3.0);
-        ui.heading("redel");
-        ui.label("Viewer for PLC ladder programs stored in ROM images.");
-        ui.label("Supports FANUC PMC-RB2 ROMs: card-record, S-record and raw images.");
-        ui.label("Open the PMC parameter backup as well to see timer presets and keep relays.");
-        ui.add_space(12.0);
-        ui.label("Click Open… or drop a ROM file here.");
-        ui.weak("The file is read on this computer and never uploaded.");
-    });
+    egui::ScrollArea::vertical()
+        .id_salt("welcome")
+        .show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space((ui.available_height() / 8.0).max(16.0));
+                ui.heading("redel");
+                ui.label("Viewer for PLC ladder programs from machine-tool controls.");
+                ui.add_space(16.0);
+            });
+
+            let width = ui.available_width().min(640.0);
+            let margin = (ui.available_width() - width) / 2.0;
+            ui.horizontal(|ui| {
+                ui.add_space(margin);
+                ui.vertical(|ui| {
+                    ui.set_max_width(width);
+
+                    ui.strong("Supported");
+                    ui.add_space(4.0);
+                    egui::Grid::new("supported")
+                        .num_columns(2)
+                        .spacing([16.0, 10.0])
+                        .show(ui, |ui| {
+                            for (family, models, files) in SUPPORTED {
+                                ui.vertical(|ui| {
+                                    ui.set_min_width(180.0);
+                                    ui.add(egui::Label::new(*family).extend());
+                                    ui.add(
+                                        egui::Label::new(egui::RichText::new(*models).weak())
+                                            .extend(),
+                                    );
+                                });
+                                ui.add(egui::Label::new(*files).wrap());
+                                ui.end_row();
+                            }
+                        });
+
+                    ui.add_space(16.0);
+                    ui.strong("How to");
+                    ui.add_space(4.0);
+                    egui::Grid::new("how_to")
+                        .num_columns(2)
+                        .spacing([16.0, 8.0])
+                        .show(ui, |ui| {
+                            for (n, (step, text)) in HOW_TO.iter().enumerate() {
+                                ui.label(format!("{}. {step}", n + 1));
+                                ui.add(egui::Label::new(*text).wrap());
+                                ui.end_row();
+                            }
+                        });
+
+                    ui.add_space(16.0);
+                    ui.weak("Files are read on this computer and never uploaded.");
+                });
+            });
+        });
 }
 
 fn info_view(ui: &mut egui::Ui, doc: &Document) {
